@@ -1,0 +1,3222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小书 · Voice Calligraphy Writer</title>
+  <!-- pinyin-pro for phonetic command parsing & homophone disambiguation -->
+  <script src="https://cdn.jsdelivr.net/npm/pinyin-pro@3.29.5/dist/index.js"></script>
+  <style>
+    :root {
+      --bg: #f3ede2;
+      --paper: #fbf8f1;
+      --card: #fffdf8;
+      --ink: #1c1917;
+      --muted: #6e655b;
+      --border: #dfd6c5;
+      --accent: #a62c2b;
+      --accent-hover: #8a2221;
+      --accent-soft: #f6e4e3;
+      --scan: #3b2a26;
+      --shadow: 0 10px 30px rgba(45, 34, 20, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 16px;
+    }
+
+    /* Hidden SVG used for exact MakeMeAHanzi path boundary sampling */
+    #measure-svg {
+      position: fixed;
+      width: 0;
+      height: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 472px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 20px 22px 24px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      position: relative;
+    }
+
+    /* Minimal Top Bar */
+    .topbar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .seal {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fffdf8;
+      display: grid;
+      place-items: center;
+      font-family: "KaiTi", "STKaiti", "Songti SC", serif;
+      font-size: 1.05rem;
+      font-weight: 700;
+      box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.28);
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .title-stack {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .title-stack h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .style-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid #e3c9c8;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.82rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .style-pill:hover {
+      background: #efd4d2;
+    }
+
+    .icon-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--paper);
+      color: var(--muted);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      padding: 0;
+      transition: all 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      color: var(--ink);
+      border-color: #c5b8a2;
+      background: #f4eee2;
+    }
+
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* Square Writing Area */
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      border: 1.5px solid #d4c8b4;
+      background: var(--paper);
+      overflow: hidden;
+      user-select: none;
+      cursor: pointer;
+    }
+
+    .stage canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    #paper-canvas { z-index: 1; }
+    #ink-canvas { z-index: 2; }
+
+    /* Horizontal clearing bar (bottom -> top -> bottom) */
+    #scan-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 4px;
+      top: 100%;
+      background: var(--scan);
+      box-shadow: 0 0 12px rgba(48, 30, 26, 0.82), 0 0 22px rgba(31, 24, 22, 0.38);
+      opacity: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .stage-badge {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      z-index: 5;
+      background: rgba(255, 253, 248, 0.85);
+      backdrop-filter: blur(4px);
+      border: 1px solid rgba(212, 200, 180, 0.8);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 0.76rem;
+      color: var(--muted);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .stage-badge.visible { opacity: 1; }
+
+    /* Format Hint directly on page */
+    .format-hint {
+      width: 100%;
+      text-align: center;
+      font-size: 0.82rem;
+      line-height: 1.55;
+      color: var(--muted);
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+    }
+
+    .format-hint code {
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      color: var(--ink);
+      font-weight: 600;
+      background: #efe8dc;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.82rem;
+    }
+
+    /* Toggle-able Microphone Button */
+    .mic-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .mic-btn {
+      position: relative;
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      background: var(--paper);
+      color: var(--ink);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+      padding: 0;
+    }
+
+    .mic-btn:hover {
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    .mic-btn:active {
+      transform: scale(0.96);
+    }
+
+    .mic-btn svg {
+      width: 28px;
+      height: 28px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      position: relative;
+      z-index: 2;
+    }
+
+    .mic-btn.listening {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fffdf8;
+      animation: micPulse 1.6s infinite;
+    }
+
+    .mic-btn.processing {
+      background: #443c35;
+      border-color: #443c35;
+      color: #fffdf8;
+    }
+
+    .mic-ring {
+      position: absolute;
+      inset: -6px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      opacity: 0;
+      transform: scale(1);
+      pointer-events: none;
+      transition: transform 0.08s linear, opacity 0.12s linear;
+    }
+
+    @keyframes micPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(166, 44, 43, 0.36); }
+      55% { box-shadow: 0 0 0 12px rgba(166, 44, 43, 0); }
+    }
+
+    .status-line {
+      min-height: 1.35em;
+      max-width: 100%;
+      font-size: 0.83rem;
+      color: var(--muted);
+      text-align: center;
+      word-break: break-word;
+    }
+
+    .status-line.error {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Submenu Modal Overlay (Info & Settings) */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(28, 25, 23, 0.38);
+      backdrop-filter: blur(2px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 470px;
+      max-height: 86vh;
+      overflow-y: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 18px 46px rgba(28, 25, 23, 0.22);
+      padding: 20px 22px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    .modal-head h2 {
+      margin: 0;
+      font-size: 1.06rem;
+      font-weight: 700;
+    }
+
+    .close-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--paper);
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 1.1rem;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+    }
+
+    .close-btn:hover {
+      color: var(--ink);
+      background: #efe8dc;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .section-title {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: #efe8dc;
+      padding: 3px;
+      border-radius: 10px;
+      gap: 3px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      padding: 7px 8px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .segmented button.active {
+      background: var(--accent);
+      color: #fffdf8;
+      box-shadow: 0 2px 6px rgba(166, 44, 43, 0.24);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--ink);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .field label .mono {
+      font-family: Consolas, monospace;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .field input[type="text"],
+    .field input[type="password"],
+    .field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--paper);
+      color: var(--ink);
+      font-size: 0.86rem;
+      font-family: inherit;
+    }
+
+    .field input[type="text"]:focus,
+    .field input[type="password"]:focus,
+    .field select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .field input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 0.86rem;
+      padding: 2px 0;
+    }
+
+    .check-row input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+    }
+
+    .subcard {
+      background: var(--paper);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.84rem;
+      line-height: 1.5;
+    }
+
+    .subcard ul {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .row-inline {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn {
+      padding: 8px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--ink);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn:hover { background: #f2ebe0; }
+
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fffdf8;
+    }
+
+    .btn.primary:hover { background: var(--accent-hover); }
+
+    details.tuning {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--paper);
+      padding: 9px 12px;
+    }
+
+    details.tuning summary {
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--ink);
+      user-select: none;
+    }
+
+    .tuning-grid {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 14px;
+    }
+
+    @media (max-width: 440px) {
+      .tuning-grid { grid-template-columns: 1fr; }
+    }
+
+    .small-note {
+      font-size: 0.77rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .engine-fields { display: none; flex-direction: column; gap: 9px; }
+    .engine-fields.visible { display: flex; }
+  </style>
+</head>
+<body>
+  <svg id="measure-svg" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"></svg>
+
+  <div class="app">
+    <!-- Top Header: Seal + Style Pill + Info/Settings Icons -->
+    <div class="topbar">
+      <div class="brand">
+        <div class="seal">小书</div>
+        <div class="title-stack">
+          <h1>小书法家</h1>
+          <button type="button" class="style-pill" id="style-pill" title="Click to cycle calligraphy style">楷书</button>
+        </div>
+      </div>
+
+      <div class="icon-actions">
+        <button type="button" class="icon-btn" id="btn-info" aria-label="Info & Voice Commands" title="Info & Commands">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9.5"></circle>
+            <line x1="12" y1="10.5" x2="12" y2="16.5"></line>
+            <circle cx="12" cy="7.3" r="0.6" fill="currentColor"></circle>
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" id="btn-settings" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Square Writing Stage -->
+    <div class="stage" id="stage" title="Click canvas to replay brush animation">
+      <canvas id="paper-canvas" width="960" height="960"></canvas>
+      <canvas id="ink-canvas" width="960" height="960"></canvas>
+      <div id="scan-line"></div>
+      <div class="stage-badge" id="stage-badge"></div>
+    </div>
+
+    <!-- Concise Voice Format Guide on Page -->
+    <div class="format-hint">
+      写字：<code>小书，(用楷书/行书/草书)写[词语]的[字]</code><br />
+      换字体：<code>小书，换[楷书/行书/草书]</code>
+    </div>
+
+    <!-- Toggle-able Microphone Button & Quiet Status -->
+    <div class="mic-wrap">
+      <button type="button" class="mic-btn" id="mic-btn" aria-label="Toggle Microphone" title="Toggle Microphone">
+        <span class="mic-ring" id="mic-ring"></span>
+        <svg viewBox="0 0 24 24" id="mic-icon">
+          <rect x="9" y="2.5" width="6" height="11.5" rx="3"></rect>
+          <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0"></path>
+          <line x1="12" y1="17" x2="12" y2="21.5"></line>
+          <line x1="8.5" y1="21.5" x2="15.5" y2="21.5"></line>
+        </svg>
+      </button>
+      <div class="status-line" id="status-line">点击麦克风开始语音输入</div>
+    </div>
+  </div>
+
+  <!-- INFO SUBMENU MODAL -->
+  <div class="modal-backdrop" id="info-modal" role="dialog" aria-modal="true" aria-labelledby="info-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="info-title">使用说明 · Info & Test</h2>
+        <button type="button" class="close-btn" data-close="info-modal">&times;</button>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Voice Command Formats</div>
+        <div class="subcard">
+          <ul>
+            <li><strong>Write (current style):</strong> <code>小书，写教授的授</code></li>
+            <li><strong>Write with specific style:</strong> <code>小书，用草书写龙腾虎跃的龙</code> or <code>小书，行书写飞翔的飞</code></li>
+            <li><strong>Switch style only:</strong> <code>小书，换草书</code> / <code>小书，切换成行书</code> / <code>小书，用楷书</code> (re-writes the current character in the new style)</li>
+            <li><strong>Replay strokes:</strong> <code>小书，重写</code> (or click directly on the writing square)</li>
+          </ul>
+          <div class="small-note">
+            Tip: If you turn off <em>Require wake word (小书)</em> in Settings, you can simply say <code>写教授的授</code> or <code>用行书写飞翔的飞</code> while the mic is active.
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Latest Voice Telemetry</div>
+        <div class="subcard">
+          <div><strong>Engine:</strong> <span id="info-engine">Browser Speech (Upgraded)</span></div>
+          <div><strong>Last Heard:</strong> <span id="info-transcript">—</span></div>
+          <div><strong>Parsed:</strong> <span id="info-parsed">—</span></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Manual Command / Character Test</div>
+        <form class="row-inline" id="manual-form">
+          <input id="manual-input" type="text" style="flex:1; padding:8px 10px; border:1px solid var(--border); border-radius:8px; background:var(--paper);" placeholder="e.g. 小书，用行书写教授的授" value="小书，用行书写教授的授" />
+          <button type="submit" class="btn primary">Run</button>
+        </form>
+        <div class="row-inline" style="justify-content: space-between; margin-top: 2px;">
+          <button type="button" class="btn" id="btn-replay">Replay Animation</button>
+          <button type="button" class="btn" id="btn-download">Save PNG</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">Improving Mandarin Accuracy</div>
+        <div class="subcard small-note" style="color: var(--ink);">
+          Browser Web Speech API has limited Mandarin context modeling (and is unavailable in Firefox). Open <strong>Settings</strong> to switch to <strong>Gemini Audio</strong> or <strong>Whisper / Local SenseVoice API</strong> for dramatically higher accuracy on Mandarin phrases and homophones.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS SUBMENU MODAL -->
+  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="settings-title">设置 · Settings</h2>
+        <button type="button" class="close-btn" data-close="settings-modal">&times;</button>
+      </div>
+
+      <!-- Calligraphy Style -->
+      <div class="section">
+        <div class="section-title">Calligraphy Style (书法字体)</div>
+        <div class="segmented" id="style-tabs">
+          <button type="button" data-style="kaishu" class="active">楷书 Kaishu</button>
+          <button type="button" data-style="xingshu">行书 Xingshu</button>
+          <button type="button" data-style="caoshu">草书 Caoshu</button>
+        </div>
+      </div>
+
+      <!-- Speech Recognition Engine -->
+      <div class="section">
+        <div class="section-title">Voice Recognition Engine (语音识别)</div>
+        <div class="subcard">
+          <div class="field">
+            <label for="asr-engine">Engine</label>
+            <select id="asr-engine">
+              <option value="webspeech">Browser Speech (Upgraded N-Best + Pinyin)</option>
+              <option value="gemini">Gemini Audio API (Highest Mandarin Meaning Accuracy)</option>
+              <option value="whisper">Whisper / OpenAI-Compatible API (Cloud or Local)</option>
+            </select>
+          </div>
+
+          <!-- Gemini API settings -->
+          <div class="engine-fields" id="fields-gemini">
+            <div class="field">
+              <label for="gemini-key">Gemini API Key (saved locally in browser)</label>
+              <input type="password" id="gemini-key" placeholder="AIza..." autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="gemini-model">Model</label>
+              <input type="text" id="gemini-model" value="gemini-2.5-flash" />
+            </div>
+            <div class="small-note">
+              Records speech with automatic silence detection and asks Gemini to transcribe and semantically disambiguate the exact target character and style. Works in Firefox, Chrome, and Edge.
+            </div>
+          </div>
+
+          <!-- Whisper / Local API settings -->
+          <div class="engine-fields" id="fields-whisper">
+            <div class="field">
+              <label for="whisper-url">Transcription Endpoint URL</label>
+              <input type="text" id="whisper-url" value="https://api.groq.com/openai/v1/audio/transcriptions" placeholder="https://api.openai.com/v1/audio/transcriptions or http://localhost:8000/v1/audio/transcriptions" />
+            </div>
+            <div class="field">
+              <label for="whisper-key">API Key (leave blank for local server)</label>
+              <input type="password" id="whisper-key" placeholder="gsk_... or sk-... (optional for localhost)" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="whisper-model">Model</label>
+              <input type="text" id="whisper-model" value="whisper-large-v3" />
+            </div>
+            <div class="small-note">
+              Compatible with Groq Whisper, OpenAI Whisper, or a local Python server (e.g. <code>faster-whisper</code> / <code>FunASR SenseVoice</code>). Sends Mandarin prompt conditioning for accurate phrase recognition.
+            </div>
+          </div>
+
+          <!-- VAD settings (shown for Gemini & Whisper) -->
+          <div class="engine-fields" id="fields-vad">
+            <label class="check-row">
+              <span>Auto-send after pause (hands-free VAD)</span>
+              <input type="checkbox" id="chk-vad" checked />
+            </label>
+            <div class="field">
+              <label for="sl-vad-thresh"><span>Voice Sensitivity Threshold</span><span class="mono" id="val-vad-thresh">0.020</span></label>
+              <input type="range" id="sl-vad-thresh" min="0.006" max="0.08" step="0.002" value="0.020" />
+            </div>
+          </div>
+
+          <label class="check-row">
+            <span>Require wake word "小书"</span>
+            <input type="checkbox" id="chk-wakeword" checked />
+          </label>
+        </div>
+      </div>
+
+      <!-- Canvas & Playback -->
+      <div class="section">
+        <div class="section-title">Writing & Display</div>
+        <div class="subcard">
+          <div class="field">
+            <label for="sl-speed"><span>Animation Speed</span><span class="mono" id="val-speed">1.00x</span></label>
+            <input type="range" id="sl-speed" min="0.4" max="2.5" step="0.1" value="1.0" />
+          </div>
+          <label class="check-row">
+            <span>Sweeping Clear Animation (清屏扫描线)</span>
+            <input type="checkbox" id="chk-scan" checked />
+          </label>
+          <label class="check-row">
+            <span>米字格 Guide Grid</span>
+            <input type="checkbox" id="chk-grid" checked />
+          </label>
+          <label class="check-row">
+            <span>Xuan Paper Grain (宣纸纹理)</span>
+            <input type="checkbox" id="chk-paper" checked />
+          </label>
+          <label class="check-row">
+            <span>Kinematic Math Overlay (Speed &amp; Bridges)</span>
+            <input type="checkbox" id="chk-overlay" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Biomechanical Brush Tuning (from transformations.html) -->
+      <details class="tuning">
+        <summary>Biomechanical Brush Parameters (微调笔势)</summary>
+        <div class="tuning-grid">
+          <div class="field">
+            <label><span>Inertia 惯性</span><span class="mono" id="val-inertia">0.10</span></label>
+            <input type="range" id="sl-inertia" min="0" max="1" step="0.02" />
+          </div>
+          <div class="field">
+            <label><span>Posture 倾侧</span><span class="mono" id="val-slant">0.55</span></label>
+            <input type="range" id="sl-slant" min="0" max="1.5" step="0.05" />
+          </div>
+          <div class="field">
+            <label><span>Ligatures 牵丝</span><span class="mono" id="val-ligature">0.00</span></label>
+            <input type="range" id="sl-ligature" min="0" max="1.5" step="0.05" />
+          </div>
+          <div class="field">
+            <label><span>Pressure 提按</span><span class="mono" id="val-pressure">1.00</span></label>
+            <input type="range" id="sl-pressure" min="0.2" max="1.8" step="0.05" />
+          </div>
+          <div class="field">
+            <label><span>Brush Scale 粗细</span><span class="mono" id="val-scale">1.00</span></label>
+            <input type="range" id="sl-scale" min="0.6" max="1.5" step="0.05" />
+          </div>
+          <div class="field">
+            <label><span>Dry Brush 飞白</span><span class="mono" id="val-dry">0.06</span></label>
+            <input type="range" id="sl-dry" min="0" max="1.2" step="0.05" />
+          </div>
+        </div>
+        <div style="margin-top: 10px; display:flex; justify-content:flex-end;">
+          <button type="button" class="btn" id="btn-reset-params">Reset Preset</button>
+        </div>
+      </details>
+
+      <!-- Offline MakeMeAHanzi Loader -->
+      <div class="section">
+        <div class="section-title">Offline MakeMeAHanzi Data (Optional)</div>
+        <div class="subcard">
+          <input type="file" id="graphics-file" accept=".txt,.json" style="font-size:0.8rem;" />
+          <div class="small-note" id="offline-status">Default fetches strokes online via MakeMeAHanzi CDN. Load a local <code>graphics.txt</code> to run offline.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    // =========================================================================
+    // 1. VECTOR & GEOMETRY UTILITIES (From transformations.html)
+    // =========================================================================
+    const V = {
+      add: (a, b) => ({ x: a.x + b.x, y: a.y + b.y }),
+      sub: (a, b) => ({ x: a.x - b.x, y: a.y - b.y }),
+      mul: (a, s) => ({ x: a.x * s, y: a.y * s }),
+      dot: (a, b) => a.x * b.x + a.y * b.y,
+      cross: (a, b) => a.x * b.y - a.y * b.x,
+      len: (a) => Math.hypot(a.x, a.y),
+      dist: (a, b) => Math.hypot(a.x - b.x, a.y - b.y),
+      norm: (a) => {
+        const l = Math.hypot(a.x, a.y);
+        return l > 1e-6 ? { x: a.x / l, y: a.y / l } : { x: 1, y: 0 };
+      },
+      perp: (a) => ({ x: -a.y, y: a.x }),
+      lerp: (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+    };
+
+    const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+    const smoothstep = (e0, e1, x) => {
+      const t = clamp((x - e0) / (e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+
+    function hash1D(n) {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+      return s - Math.floor(s);
+    }
+
+    function valueNoise1D(x) {
+      const i = Math.floor(x);
+      const f = x - i;
+      const u = f * f * (3 - 2 * f);
+      return hash1D(i) * (1 - u) + hash1D(i + 1) * u;
+    }
+
+    function evalHermite(p0, m0, p1, m1, t) {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      return {
+        x: h00 * p0.x + h10 * m0.x + h01 * p1.x + h11 * m1.x,
+        y: h00 * p0.y + h10 * m0.y + h01 * p1.y + h11 * m1.y
+      };
+    }
+
+    // =========================================================================
+    // 2. MAKEMEAHANZI GEOMETRIC FEATURE EXTRACTION
+    // =========================================================================
+    const measureSvg = document.getElementById('measure-svg');
+
+    function toCanvasCoord(pt) {
+      return { x: pt[0], y: 900 - pt[1] };
+    }
+
+    function sampleSvgOutline(pathD) {
+      const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      pathEl.setAttribute('d', pathD);
+      measureSvg.appendChild(pathEl);
+      let pts = [];
+      try {
+        const total = pathEl.getTotalLength();
+        const count = clamp(Math.ceil(total / 10), 70, 220);
+        for (let i = 0; i < count; i++) {
+          const p = pathEl.getPointAtLength((i / count) * total);
+          pts.push({ x: p.x, y: 900 - p.y });
+        }
+      } catch (_) {
+        pts = [];
+      }
+      measureSvg.removeChild(pathEl);
+      return pts;
+    }
+
+    function resamplePolyline(rawPts, step = 6) {
+      const clean = [];
+      for (const p of rawPts) {
+        if (!clean.length || V.dist(clean[clean.length - 1], p) > 0.5) {
+          clean.push({ x: p.x, y: p.y });
+        }
+      }
+      if (clean.length === 0) return [];
+      if (clean.length === 1) return [clean[0], { x: clean[0].x + 2, y: clean[0].y + 2 }];
+
+      const cum = [0];
+      for (let i = 1; i < clean.length; i++) {
+        cum.push(cum[i - 1] + V.dist(clean[i - 1], clean[i]));
+      }
+      const totalLen = cum[cum.length - 1];
+      if (totalLen < 1) return [clean[0], clean[clean.length - 1]];
+
+      const nSteps = Math.max(4, Math.ceil(totalLen / step));
+      const out = [];
+      let seg = 0;
+      for (let i = 0; i <= nSteps; i++) {
+        const s = (i / nSteps) * totalLen;
+        while (seg < cum.length - 2 && cum[seg + 1] < s) seg++;
+        const segLen = Math.max(1e-6, cum[seg + 1] - cum[seg]);
+        const t = clamp((s - cum[seg]) / segLen, 0, 1);
+        const p = V.lerp(clean[seg], clean[seg + 1], t);
+        out.push({ x: p.x, y: p.y, s, u: i / nSteps });
+      }
+      return out;
+    }
+
+    function smoothScalarArray(arr, radius = 2) {
+      const n = arr.length;
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let sum = 0, wSum = 0;
+        for (let k = -radius; k <= radius; k++) {
+          const j = clamp(i + k, 0, n - 1);
+          const w = Math.exp(-(k * k) / (2 * (radius * 0.65) ** 2));
+          sum += arr[j] * w;
+          wSum += w;
+        }
+        out[i] = sum / wSum;
+      }
+      return out;
+    }
+
+    function computeTangentsAndCurvature(pts) {
+      const n = pts.length;
+      const tangents = new Array(n);
+      const curvatures = new Array(n).fill(0);
+
+      for (let i = 0; i < n; i++) {
+        const a = pts[Math.max(0, i - 1)];
+        const b = pts[Math.min(n - 1, i + 1)];
+        tangents[i] = V.norm(V.sub(b, a));
+      }
+
+      const win = Math.min(3, Math.floor((n - 1) / 2));
+      for (let i = 1; i < n - 1; i++) {
+        const i0 = Math.max(0, i - win);
+        const i1 = Math.min(n - 1, i + win);
+        const t0 = tangents[i0];
+        const t1 = tangents[i1];
+        const dTheta = Math.atan2(V.cross(t0, t1), V.dot(t0, t1));
+        const ds = Math.max(4, pts[i1].s - pts[i0].s);
+        curvatures[i] = dTheta / ds;
+      }
+      const smoothK = smoothScalarArray(curvatures, 2);
+
+      const corners = [];
+      const totalLen = pts[n - 1].s || 1;
+      for (let i = 2; i < n - 2; i++) {
+        const u = pts[i].u;
+        if (u < 0.11 || u > 0.89) continue;
+        const absK = Math.abs(smoothK[i]);
+        if (absK > Math.abs(smoothK[i - 1]) && absK >= Math.abs(smoothK[i + 1])) {
+          let j0 = i, j1 = i;
+          while (j0 > 0 && pts[i].s - pts[j0].s < 26) j0--;
+          while (j1 < n - 1 && pts[j1].s - pts[i].s < 26) j1++;
+          const turn = Math.atan2(
+            V.cross(tangents[j0], tangents[j1]),
+            V.dot(tangents[j0], tangents[j1])
+          );
+          if (Math.abs(turn) > 0.56) {
+            if (!corners.length || pts[i].s - corners[corners.length - 1].s > 45) {
+              const tIn = tangents[j0];
+              const tOut = tangents[j1];
+              const bisector = V.norm(V.sub(tIn, tOut));
+              corners.push({ idx: i, s: pts[i].s, u, turn, bisector });
+            }
+          }
+        }
+      }
+
+      return { tangents, curvatures: smoothK, corners, totalLen };
+    }
+
+    function analyzeGlyph(rawData) {
+      const strokes = [];
+      let sumX = 0, sumY = 0, totalPts = 0;
+      let sumR = 0, countR = 0;
+      let totalCorners = 0;
+
+      const count = Math.min(rawData.strokes.length, rawData.medians.length);
+      for (let i = 0; i < count; i++) {
+        const outlinePts = sampleSvgOutline(rawData.strokes[i]);
+        const rawMed = rawData.medians[i].map(toCanvasCoord);
+        const pts = resamplePolyline(rawMed, 6);
+        if (pts.length < 2) continue;
+
+        const rawRadii = pts.map((p) => {
+          if (!outlinePts.length) return 22;
+          let minD = Infinity;
+          for (let j = 0; j < outlinePts.length; j++) {
+            const dx = p.x - outlinePts[j].x;
+            const dy = p.y - outlinePts[j].y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < minD) minD = d2;
+          }
+          return clamp(Math.sqrt(minD), 8, 56);
+        });
+        const radii = smoothScalarArray(rawRadii, 2);
+
+        const { tangents, curvatures, corners, totalLen } = computeTangentsAndCurvature(pts);
+        totalCorners += corners.length;
+
+        const chord = V.sub(pts[pts.length - 1], pts[0]);
+        const chordLen = Math.max(1, V.len(chord));
+        const angle = Math.atan2(chord.y, chord.x);
+        const horizontalness = Math.pow(Math.cos(angle), 2);
+        const verticalness = Math.pow(Math.sin(angle), 2);
+        const straightness = clamp(chordLen / Math.max(1, totalLen), 0, 1);
+
+        let mx = 0, my = 0;
+        for (const p of pts) {
+          mx += p.x; my += p.y;
+          sumX += p.x; sumY += p.y; totalPts++;
+        }
+        mx /= pts.length; my /= pts.length;
+
+        const rMid = radii[Math.floor(radii.length * 0.65)] || 20;
+        const rEnd = radii[radii.length - 1] || 15;
+        const rNearEnd = radii[Math.max(0, radii.length - 3)] || rEnd;
+        const taperExit = clamp(1 - Math.min(rEnd, rNearEnd) / Math.max(10, rMid), 0, 1);
+
+        for (let k = Math.floor(radii.length * 0.15); k < Math.ceil(radii.length * 0.85); k++) {
+          sumR += radii[k];
+          countR++;
+        }
+
+        strokes.push({
+          index: i,
+          pts,
+          radii,
+          tangents,
+          curvatures,
+          corners,
+          length: totalLen,
+          chord,
+          angle,
+          horizontalness,
+          verticalness,
+          straightness,
+          centroid: { x: mx, y: my },
+          taperExit,
+          isDot: totalLen < 120,
+          outlinePts
+        });
+      }
+
+      const centroid = totalPts > 0 ? { x: sumX / totalPts, y: sumY / totalPts } : { x: 512, y: 512 };
+      const meanRadius = countR > 0 ? sumR / countR : 22;
+      const scaleRho = clamp(meanRadius / 24, 0.58, 1.15);
+
+      return { strokes, centroid, meanRadius, scaleRho, totalCorners, rawData };
+    }
+
+    // =========================================================================
+    // 3. FEEDFORWARD SPRING-DAMPER KINEMATICS & STYLE TRANSFORMS
+    // =========================================================================
+    function simulateWristTrajectory(refSamples, omega, zeta, lookaheadFactor = 1.0, dt = 0.012) {
+      if (refSamples.length < 2) return refSamples;
+      const totalT = refSamples[refSamples.length - 1].t;
+      if (totalT <= 1e-4) return refSamples;
+
+      const tau = lookaheadFactor * (2 * zeta / Math.max(1.5, omega));
+      let cursor = 0;
+
+      function sampleRefAt(tQuery) {
+        const t = clamp(tQuery, 0, totalT);
+        while (cursor > 0 && refSamples[cursor].t > t) cursor--;
+        while (cursor < refSamples.length - 2 && refSamples[cursor + 1].t < t) cursor++;
+        const a = refSamples[cursor];
+        const b = refSamples[cursor + 1];
+        const span = Math.max(1e-6, b.t - a.t);
+        const f = clamp((t - a.t) / span, 0, 1);
+        return {
+          x: a.x + (b.x - a.x) * f,
+          y: a.y + (b.y - a.y) * f,
+          baseR: a.baseR + (b.baseR - a.baseR) * f,
+          isBridge: f < 0.5 ? a.isBridge : b.isBridge,
+          bridgeU: a.bridgeU + (b.bridgeU - a.bridgeU) * f,
+          strokeIdx: f < 0.5 ? a.strokeIdx : b.strokeIdx,
+          uLocal: a.uLocal + (b.uLocal - a.uLocal) * f,
+          taperExit: a.taperExit
+        };
+      }
+
+      let px = refSamples[0].x;
+      let py = refSamples[0].y;
+      const dt0 = Math.max(1e-3, refSamples[1].t - refSamples[0].t);
+      let vx = (refSamples[1].x - refSamples[0].x) / dt0 * 0.7;
+      let vy = (refSamples[1].y - refSamples[0].y) / dt0 * 0.7;
+
+      const out = [];
+      const steps = Math.max(20, Math.ceil(totalT / dt));
+      const actualDt = totalT / steps;
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i * actualDt;
+        const currRef = sampleRefAt(t);
+        const leadRef = sampleRefAt(t + tau);
+
+        const ax = omega * omega * (leadRef.x - px) - 2 * zeta * omega * vx;
+        const ay = omega * omega * (leadRef.y - py) - 2 * zeta * omega * vy;
+
+        vx += ax * actualDt;
+        vy += ay * actualDt;
+        px += vx * actualDt;
+        py += vy * actualDt;
+
+        if (i === 0) { px = refSamples[0].x; py = refSamples[0].y; }
+
+        out.push({
+          x: px, y: py, vx, vy,
+          speed: Math.hypot(vx, vy),
+          t,
+          baseR: currRef.baseR,
+          isBridge: currRef.isBridge,
+          bridgeU: currRef.bridgeU,
+          strokeIdx: currRef.strokeIdx,
+          uLocal: currRef.uLocal,
+          taperExit: currRef.taperExit
+        });
+      }
+      return out;
+    }
+
+    function annotateKinematics(samples) {
+      const n = samples.length;
+      let cumS = 0;
+      for (let i = 0; i < n; i++) {
+        if (i > 0) cumS += V.dist(samples[i - 1], samples[i]);
+        samples[i].s = cumS;
+      }
+      for (let i = 0; i < n; i++) {
+        const a = samples[Math.max(0, i - 1)];
+        const b = samples[Math.min(n - 1, i + 1)];
+        samples[i].tangent = V.norm(V.sub(b, a));
+      }
+      const win = 3;
+      for (let i = 0; i < n; i++) {
+        const i0 = Math.max(0, i - win);
+        const i1 = Math.min(n - 1, i + win);
+        const t0 = samples[i0].tangent;
+        const t1 = samples[i1].tangent;
+        const dTheta = Math.atan2(V.cross(t0, t1), V.dot(t0, t1));
+        const ds = Math.max(4, samples[i1].s - samples[i0].s);
+        samples[i].curvature = dTheta / ds;
+      }
+      return samples;
+    }
+
+    const STYLE_META = {
+      kaishu: { label: '楷书', full: '楷书 Kaishu' },
+      xingshu: { label: '行书', full: '行书 Xingshu' },
+      caoshu: { label: '草书', full: '草书 Caoshu' }
+    };
+
+    const STYLE_PRESETS = {
+      kaishu:  { inertia: 0.10, slant: 0.55, ligature: 0.00, pressure: 1.00, scale: 1.00, dry: 0.06 },
+      xingshu: { inertia: 0.52, slant: 0.85, ligature: 0.80, pressure: 1.15, scale: 0.96, dry: 0.28 },
+      caoshu:  { inertia: 0.90, slant: 1.15, ligature: 1.25, pressure: 1.40, scale: 0.95, dry: 0.78 }
+    };
+
+    function transformKaishu(glyph, params) {
+      const { strokes, centroid, scaleRho } = glyph;
+      const chains = [];
+      let totalTime = 0;
+
+      const tiltRad = 0.068 * params.slant;
+      const corePull = 0.055 * params.slant;
+      const flarePush = 0.042 * params.slant;
+
+      for (const st of strokes) {
+        const n = st.pts.length;
+        const pts = [];
+
+        for (let i = 0; i < n; i++) {
+          const p = st.pts[i];
+          const u = p.u;
+          let x = p.x;
+          let y = p.y;
+
+          if (st.horizontalness > 0.35 && !st.isDot) {
+            const dx = x - st.centroid.x;
+            y -= st.horizontalness * dx * Math.tan(tiltRad);
+            const archAmp = Math.min(14, st.length * 0.019) * params.slant * st.straightness;
+            y -= st.horizontalness * archAmp * Math.sin(Math.PI * u);
+          }
+
+          if (st.verticalness > 0.4 && !st.isDot) {
+            const side = Math.sign(st.centroid.x - centroid.x) || 1;
+            const curveAmp = Math.min(11, st.length * 0.015) * params.slant * st.straightness;
+            x -= st.verticalness * side * curveAmp * Math.sin(Math.PI * u);
+          }
+
+          const rx = x - centroid.x;
+          const ry = y - centroid.y;
+          const r2 = rx * rx + ry * ry;
+          const radialFactor = 1 - corePull * Math.exp(-r2 / (2 * 260 * 260)) + flarePush * (r2 / (512 * 512));
+          x = centroid.x + rx * radialFactor;
+          y = centroid.y + ry * radialFactor;
+
+          for (const c of st.corners) {
+            const distS = p.s - c.s;
+            const bump = Math.exp(-(distS * distS) / (2 * 22 * 22));
+            const shoulderMag = (5.5 + 3.5 * params.pressure) * scaleRho;
+            x += c.bisector.x * bump * shoulderMag;
+            y += c.bisector.y * bump * shoulderMag;
+          }
+
+          pts.push({ x, y, s: p.s, u });
+        }
+
+        const startT = st.tangents[0];
+        const endT = st.tangents[n - 1];
+        const entryNib = V.norm({ x: -0.72, y: -0.69 });
+        const entryShift = 7 * scaleRho * params.pressure;
+        pts.unshift({
+          x: pts[0].x + entryNib.x * entryShift - startT.x * 3,
+          y: pts[0].y + entryNib.y * entryShift - startT.y * 3,
+          s: -8,
+          u: 0
+        });
+
+        if (st.taperExit > 0.42 && !st.isDot) {
+          const ext = (10 + 10 * params.slant) * scaleRho;
+          pts.push({
+            x: pts[pts.length - 1].x + endT.x * ext,
+            y: pts[pts.length - 1].y + endT.y * ext,
+            s: st.length + ext,
+            u: 1
+          });
+        }
+
+        const dense = resamplePolyline(pts, 3.2);
+        const m = dense.length;
+
+        let finalPts = dense;
+        if (params.inertia > 0.05) {
+          const pass = Math.round(params.inertia * 5);
+          for (let pIdx = 0; pIdx < pass; pIdx++) {
+            const next = finalPts.map(pt => ({ ...pt }));
+            for (let i = 1; i < m - 1; i++) {
+              next[i].x = 0.22 * finalPts[i - 1].x + 0.56 * finalPts[i].x + 0.22 * finalPts[i + 1].x;
+              next[i].y = 0.22 * finalPts[i - 1].y + 0.56 * finalPts[i].y + 0.22 * finalPts[i + 1].y;
+            }
+            finalPts = next;
+          }
+        }
+
+        const strokeDuration = clamp(0.18 + st.length / 720, 0.18, 0.72);
+        const samples = [];
+        let localT = 0;
+
+        for (let i = 0; i < finalPts.length; i++) {
+          const u = i / Math.max(1, finalPts.length - 1);
+          const origIdx = clamp(Math.floor(u * (st.radii.length - 1)), 0, st.radii.length - 1);
+          const baseR = st.radii[origIdx];
+
+          let cornerPeak = 0;
+          const approxS = u * st.length;
+          for (const c of st.corners) {
+            const d = approxS - c.s;
+            cornerPeak = Math.max(cornerPeak, Math.exp(-(d * d) / (2 * 26 * 26)));
+          }
+
+          const speedEnv = (0.28 + 0.85 * Math.pow(Math.sin(Math.PI * clamp(u, 0.02, 0.98)), 0.65)) /
+                           (1 + 2.2 * cornerPeak);
+          const speed = 420 * speedEnv;
+          if (i > 0) {
+            const ds = V.dist(finalPts[i - 1], finalPts[i]);
+            localT += ds / Math.max(90, speed);
+          }
+
+          const entryPress = Math.exp(-Math.pow((u - 0.055) / 0.055, 2)) * 0.30 * params.pressure;
+          const entryRamp = smoothstep(0, 0.045, u);
+          const waistLift = st.isDot ? 0 : (0.16 * Math.sin(Math.PI * u) * params.pressure * st.straightness);
+          const cornerPress = cornerPeak * 0.34 * params.pressure;
+
+          let exitMod = 1.0;
+          if (st.taperExit > 0.42 && !st.isDot) {
+            exitMod = 1.0 - 0.88 * Math.pow(smoothstep(0.76, 1.0, u), 1.35);
+          } else {
+            const endSwell = Math.exp(-Math.pow((u - 0.93) / 0.06, 2)) * 0.22 * params.pressure;
+            const endCap = 1.0 - 0.42 * smoothstep(0.95, 1.0, u);
+            exitMod = (1.0 + endSwell) * endCap;
+          }
+
+          let r = baseR * (0.48 + 0.52 * entryRamp) * (1 + entryPress - waistLift + cornerPress) * exitMod;
+          r *= params.scale;
+          r = clamp(r, 2.2, 68 * params.scale);
+
+          samples.push({
+            x: finalPts[i].x,
+            y: finalPts[i].y,
+            r,
+            speed,
+            t: totalTime + localT,
+            isBridge: false,
+            strokeIdx: st.index,
+            nibMix: (u < 0.14 || u > 0.88 || cornerPeak > 0.3) ? 0.85 : 0.45,
+            aspect: 0.60,
+            dryFactor: params.dry * 0.35
+          });
+        }
+
+        annotateKinematics(samples);
+        chains.push(samples);
+        totalTime += Math.max(strokeDuration * 0.6, localT) + 0.11;
+      }
+
+      return { chains, totalTime, bridgeCount: 0, style: 'kaishu' };
+    }
+
+    function transformXingshu(glyph, params) {
+      const { strokes, centroid, scaleRho } = glyph;
+      if (!strokes.length) return { chains: [], totalTime: 0, bridgeCount: 0, style: 'xingshu' };
+
+      const sAmt = params.slant;
+      function warpXing(p) {
+        const dx = p.x - centroid.x;
+        const dy = p.y - centroid.y;
+        return {
+          x: centroid.x + dx * 1.00 - dy * (0.075 * sAmt),
+          y: centroid.y - dx * (0.105 * sAmt) + dy * (1.0 + 0.035 * sAmt)
+        };
+      }
+
+      const warpedStrokes = strokes.map((st, idx) => {
+        const pts = st.pts.map(p => {
+          const w = warpXing(p);
+          return { x: w.x, y: w.y, s: p.s, u: p.u };
+        });
+        const tStart = V.norm(V.sub(pts[Math.min(2, pts.length - 1)], pts[0]));
+        const tEnd = V.norm(V.sub(pts[pts.length - 1], pts[Math.max(0, pts.length - 3)]));
+        return { ...st, wPts: pts, tStart, tEnd, idx };
+      });
+
+      for (let i = 0; i < warpedStrokes.length; i++) {
+        const cur = warpedStrokes[i];
+        if (i < warpedStrokes.length - 1) {
+          const next = warpedStrokes[i + 1];
+          const jumpDir = V.norm(V.sub(next.wPts[0], cur.wPts[cur.wPts.length - 1]));
+          const flick = (10 + 10 * params.ligature) * scaleRho;
+          const last = cur.wPts[cur.wPts.length - 1];
+          cur.wPts.push({
+            x: last.x + (cur.tEnd.x * 0.45 + jumpDir.x * 0.55) * flick,
+            y: last.y + (cur.tEnd.y * 0.45 + jumpDir.y * 0.55) * flick,
+            s: cur.length + flick,
+            u: 1
+          });
+        }
+        if (i > 0) {
+          const prev = warpedStrokes[i - 1];
+          const jumpDir = V.norm(V.sub(cur.wPts[0], prev.wPts[prev.wPts.length - 1]));
+          const leadIn = (6 + 6 * params.ligature) * scaleRho;
+          const first = cur.wPts[0];
+          cur.wPts.unshift({
+            x: first.x - jumpDir.x * leadIn,
+            y: first.y - jumpDir.y * leadIn,
+            s: -leadIn,
+            u: 0
+          });
+        }
+      }
+
+      const D_xing = (240 + 185 * params.ligature) * scaleRho;
+      const C_thresh = clamp(0.46 - 0.16 * params.ligature, 0.14, 0.85);
+      const rawChains = [[warpedStrokes[0]]];
+      let bridgeCount = 0;
+
+      for (let i = 0; i < warpedStrokes.length - 1; i++) {
+        const a = warpedStrokes[i];
+        const b = warpedStrokes[i + 1];
+        const pEnd = a.wPts[a.wPts.length - 1];
+        const pStart = b.wPts[0];
+        const dVec = V.sub(pStart, pEnd);
+        const dist = V.len(dVec);
+        const dHat = V.norm(dVec);
+        const align = Math.max(0, V.dot(a.tEnd, dHat));
+        const C = Math.exp(-dist / Math.max(40, D_xing)) * (0.65 + 0.35 * align);
+
+        if (params.ligature > 0.05 && C > C_thresh && dist < 440 * scaleRho * Math.max(0.7, params.ligature)) {
+          rawChains[rawChains.length - 1].push(b);
+          bridgeCount++;
+        } else {
+          rawChains.push([b]);
+        }
+      }
+
+      const omega = clamp(25 - 12 * params.inertia, 9.5, 28);
+      const zeta = clamp(0.84 - 0.22 * params.inertia, 0.55, 0.92);
+      const chains = [];
+      let globalTime = 0;
+
+      for (const group of rawChains) {
+        const refSamples = [];
+        let localT = 0;
+
+        for (let g = 0; g < group.length; g++) {
+          const st = group[g];
+          const resampled = resamplePolyline(st.wPts, 6);
+          const strokeSpeed = 760 + 260 * params.inertia;
+
+          for (let k = 0; k < resampled.length; k++) {
+            const p = resampled[k];
+            if (refSamples.length > 0 && k > 0) {
+              localT += V.dist(resampled[k - 1], p) / strokeSpeed;
+            }
+            const rIdx = clamp(Math.floor(p.u * (st.radii.length - 1)), 0, st.radii.length - 1);
+            refSamples.push({
+              x: p.x, y: p.y, t: localT,
+              baseR: st.radii[rIdx],
+              isBridge: false, bridgeU: 0,
+              strokeIdx: st.idx, uLocal: p.u, taperExit: st.taperExit
+            });
+          }
+
+          if (g < group.length - 1) {
+            const nextSt = group[g + 1];
+            const p0 = resampled[resampled.length - 1];
+            const p1 = nextSt.wPts[0];
+            const dist = Math.max(10, V.dist(p0, p1));
+            const handleLen = Math.min(140, dist * 0.38);
+
+            let m0 = V.mul(st.tEnd, handleLen);
+            let m1 = V.mul(nextSt.tStart, handleLen);
+
+            const dHat = V.norm(V.sub(p1, p0));
+            if (V.dot(st.tEnd, dHat) < -0.35) {
+              const perp = V.perp(dHat);
+              const bias = perp.y >= 0 ? perp : V.mul(perp, -1);
+              m0 = V.add(m0, V.mul(bias, Math.min(55, dist * 0.22)));
+            }
+
+            const bridgeSpeed = 1080 + 380 * params.inertia;
+            const steps = Math.max(6, Math.ceil(dist / 10));
+            let prevP = p0;
+            for (let b = 1; b < steps; b++) {
+              const bu = b / steps;
+              const bp = evalHermite(p0, m0, p1, m1, bu);
+              localT += V.dist(prevP, bp) / bridgeSpeed;
+              prevP = bp;
+              refSamples.push({
+                x: bp.x, y: bp.y, t: localT,
+                baseR: glyph.meanRadius * 0.72,
+                isBridge: true, bridgeU: bu,
+                strokeIdx: st.idx, uLocal: bu, taperExit: 0.5
+              });
+            }
+            localT += V.dist(prevP, p1) / bridgeSpeed;
+          }
+        }
+
+        const sim = simulateWristTrajectory(refSamples, omega, zeta, 0.96, 0.008);
+        annotateKinematics(sim);
+
+        const vRef = 820;
+        const nSim = sim.length;
+        const outSamples = sim.map((pt, idx) => {
+          const uChain = idx / Math.max(1, nSim - 1);
+          const absK = Math.abs(pt.curvature || 0);
+
+          const kBoost = 1 + 0.38 * params.pressure * Math.tanh(absK * 24);
+          const vThin = 1 / (1 + 0.38 * params.pressure * Math.pow(pt.speed / vRef, 1.15));
+          const rhythm = 1 + 0.08 * Math.sin(pt.strokeIdx * 1.9 + pt.uLocal * Math.PI);
+
+          let r = pt.baseR * kBoost * vThin * rhythm;
+
+          if (pt.isBridge) {
+            const edge = Math.pow(2 * pt.bridgeU - 1, 4);
+            const hairR = Math.max(2.6, glyph.meanRadius * 0.16);
+            r = hairR + (r * 0.72 - hairR) * edge;
+          } else {
+            if (uChain < 0.04) r *= 0.45 + 0.55 * (uChain / 0.04);
+            if (uChain > 0.90) {
+              const tail = (uChain - 0.90) / 0.10;
+              r *= pt.taperExit > 0.35 ? (1 - 0.82 * tail) : (1 - 0.45 * tail);
+            }
+          }
+
+          r = clamp(r * params.scale, 2.0, 62 * params.scale);
+
+          return {
+            x: pt.x, y: pt.y, r,
+            speed: pt.speed, curvature: pt.curvature, tangent: pt.tangent,
+            t: globalTime + pt.t,
+            isBridge: pt.isBridge, strokeIdx: pt.strokeIdx,
+            nibMix: pt.isBridge ? 0.25 : 0.60,
+            aspect: 0.68,
+            dryFactor: params.dry * 0.75
+          };
+        });
+
+        chains.push(outSamples);
+        globalTime += localT + 0.075;
+      }
+
+      return { chains, totalTime: globalTime, bridgeCount, style: 'xingshu' };
+    }
+
+    function transformCaoshu(glyph, params) {
+      const { strokes, centroid } = glyph;
+      if (!strokes.length) return { chains: [], totalTime: 0, bridgeCount: 0, style: 'caoshu' };
+
+      const swayAmt = params.slant;
+      function warpCao(p) {
+        const dx = p.x - centroid.x;
+        const dy = p.y - centroid.y;
+        const swayX = 28 * swayAmt * Math.sin((Math.PI * dy) / 480);
+        return {
+          x: centroid.x + dx * 0.96 - dy * (0.125 * swayAmt) + swayX,
+          y: centroid.y - dx * (0.115 * swayAmt) + dy * (1.03 + 0.04 * swayAmt)
+        };
+      }
+
+      const warped = strokes.map((st, idx) => {
+        const pts = st.pts.map(p => {
+          const w = warpCao(p);
+          return { x: w.x, y: w.y, s: p.s, u: p.u };
+        });
+        const tStart = V.norm(V.sub(pts[Math.min(2, pts.length - 1)], pts[0]));
+        const tEnd = V.norm(V.sub(pts[pts.length - 1], pts[Math.max(0, pts.length - 3)]));
+        return { ...st, wPts: pts, tStart, tEnd, idx };
+      });
+
+      const breakDist = 520 + 480 * params.ligature;
+      const groups = [[warped[0]]];
+      let bridgeCount = 0;
+
+      for (let i = 0; i < warped.length - 1; i++) {
+        const a = warped[i];
+        const b = warped[i + 1];
+        const d = V.dist(a.wPts[a.wPts.length - 1], b.wPts[0]);
+        if (params.ligature > 0.08 && d < breakDist) {
+          groups[groups.length - 1].push(b);
+          bridgeCount++;
+        } else {
+          groups.push([b]);
+        }
+      }
+
+      const omega = clamp(15.5 - 6.8 * params.inertia, 6.2, 18.0);
+      const zeta = clamp(0.64 - 0.22 * params.inertia, 0.40, 0.72);
+      const lookaheadFactor = clamp(0.92 - 0.16 * params.inertia, 0.72, 0.95);
+
+      const chains = [];
+      let globalTime = 0;
+
+      for (const group of groups) {
+        const refSamples = [];
+        let localT = 0;
+
+        for (let g = 0; g < group.length; g++) {
+          const st = group[g];
+          const resampled = resamplePolyline(st.wPts, 8);
+          const clusterBoost = st.length < 150 ? 1.55 : 1.0;
+          const strokeSpeed = (1050 + 480 * params.inertia) * clusterBoost;
+
+          for (let k = 0; k < resampled.length; k++) {
+            const p = resampled[k];
+            if (refSamples.length > 0 && k > 0) {
+              localT += V.dist(resampled[k - 1], p) / strokeSpeed;
+            }
+            const rIdx = clamp(Math.floor(p.u * (st.radii.length - 1)), 0, st.radii.length - 1);
+            refSamples.push({
+              x: p.x, y: p.y, t: localT,
+              baseR: st.radii[rIdx],
+              isBridge: false, bridgeU: 0,
+              strokeIdx: st.idx, uLocal: p.u, taperExit: st.taperExit
+            });
+          }
+
+          if (g < group.length - 1) {
+            const nextSt = group[g + 1];
+            const p0 = resampled[resampled.length - 1];
+            const p1 = nextSt.wPts[0];
+            const dVec = V.sub(p1, p0);
+            const dist = Math.max(12, V.len(dVec));
+            const dHat = V.norm(dVec);
+
+            const handleScale = Math.min(230, dist * (0.42 + 0.16 * params.ligature));
+            const m0 = V.mul(st.tEnd, handleScale);
+            const m1 = V.mul(nextSt.tStart, handleScale);
+
+            const dotJump = V.dot(st.tEnd, dHat);
+            const loopGain = params.ligature * (0.22 + 0.25 * params.inertia);
+            let loopOffset = { x: 0, y: 0 };
+            if (dotJump < 0.05) {
+              const perp = V.perp(dHat);
+              const chosenPerp = (perp.y * 0.75 + perp.x * 0.25) >= 0 ? perp : V.mul(perp, -1);
+              const mag = Math.min(115, dist * loopGain * (1 - dotJump * 0.5));
+              loopOffset = V.mul(chosenPerp, mag);
+            }
+
+            const bridgeSpeed = 1620 + 620 * params.inertia;
+            const steps = Math.max(8, Math.ceil(dist / 12));
+            let prevP = p0;
+            for (let b = 1; b < steps; b++) {
+              const bu = b / steps;
+              const basePt = evalHermite(p0, m0, p1, m1, bu);
+              const arch = Math.sin(Math.PI * bu);
+              const bp = {
+                x: basePt.x + loopOffset.x * arch,
+                y: basePt.y + loopOffset.y * arch
+              };
+              localT += V.dist(prevP, bp) / bridgeSpeed;
+              prevP = bp;
+              refSamples.push({
+                x: bp.x, y: bp.y, t: localT,
+                baseR: glyph.meanRadius * 0.65,
+                isBridge: true, bridgeU: bu,
+                strokeIdx: st.idx, uLocal: bu, taperExit: 0.6
+              });
+            }
+            localT += V.dist(prevP, p1) / bridgeSpeed;
+          }
+        }
+
+        const sim = simulateWristTrajectory(refSamples, omega, zeta, lookaheadFactor, 0.0065);
+        annotateKinematics(sim);
+
+        const vRef = 1150;
+        const nSim = sim.length;
+        const outSamples = sim.map((pt, idx) => {
+          const uChain = idx / Math.max(1, nSim - 1);
+          const absK = Math.abs(pt.curvature || 0);
+
+          const downBias = 1 + 0.18 * Math.max(0, pt.tangent.y);
+          const kPress = 1 + 0.58 * params.pressure * Math.tanh(absK * 28);
+          const vThin = 1 / (1 + 0.65 * params.pressure * Math.pow(pt.speed / vRef, 1.35));
+          const pulse = 1 + 0.14 * Math.sin(uChain * Math.PI * 5 + 0.6);
+
+          let r = pt.baseR * downBias * kPress * vThin * pulse;
+
+          if (pt.isBridge) {
+            const edge = Math.pow(2 * pt.bridgeU - 1, 4);
+            const hairR = Math.max(2.2, glyph.meanRadius * 0.14);
+            r = hairR + (r * 0.68 - hairR) * edge;
+          } else {
+            if (uChain < 0.03) r *= 0.45 + 0.55 * (uChain / 0.03);
+            if (uChain > 0.93) r *= 1 - 0.85 * ((uChain - 0.93) / 0.07);
+          }
+
+          r = clamp(r * params.scale, 1.9, 70 * params.scale);
+
+          return {
+            x: pt.x, y: pt.y, r,
+            speed: pt.speed, curvature: pt.curvature, tangent: pt.tangent,
+            t: globalTime + pt.t,
+            isBridge: pt.isBridge, strokeIdx: pt.strokeIdx,
+            nibMix: 0.35,
+            aspect: 0.78,
+            dryFactor: params.dry
+          };
+        });
+
+        chains.push(outSamples);
+        globalTime += localT + 0.06;
+      }
+
+      fitChainsToCanvas(chains, 88);
+      return { chains, totalTime: globalTime, bridgeCount, style: 'caoshu' };
+    }
+
+    function fitChainsToCanvas(chains, pad = 85) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const ch of chains) {
+        for (const p of ch) {
+          if (p.x - p.r < minX) minX = p.x - p.r;
+          if (p.x + p.r > maxX) maxX = p.x + p.r;
+          if (p.y - p.r < minY) minY = p.y - p.r;
+          if (p.y + p.r > maxY) maxY = p.y + p.r;
+        }
+      }
+      if (!isFinite(minX)) return;
+      const w = maxX - minX;
+      const h = maxY - minY;
+      const maxSpan = 1024 - 2 * pad;
+      const scale = Math.min(1, maxSpan / Math.max(w, h, 1));
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5;
+      const targetCx = clamp(cx, pad + (w * scale) * 0.5, 1024 - pad - (w * scale) * 0.5);
+      const targetCy = clamp(cy, pad + (h * scale) * 0.5, 1024 - pad - (h * scale) * 0.5);
+
+      if (scale < 0.999 || Math.abs(targetCx - cx) > 1 || Math.abs(targetCy - cy) > 1) {
+        for (const ch of chains) {
+          for (const p of ch) {
+            p.x = targetCx + (p.x - cx) * scale;
+            p.y = targetCy + (p.y - cy) * scale;
+            p.r *= (0.7 + 0.3 * scale);
+          }
+        }
+      }
+    }
+
+    function runTransform(style, glyph, params) {
+      if (style === 'kaishu') return transformKaishu(glyph, params);
+      if (style === 'xingshu') return transformXingshu(glyph, params);
+      return transformCaoshu(glyph, params);
+    }
+
+    // =========================================================================
+    // 4. TWO-LAYER RENDERER (Paper/Grid static base + Transparent Ink Layer)
+    // =========================================================================
+    let paperPatternCanvas = null;
+
+    function getPaperCanvas() {
+      if (paperPatternCanvas) return paperPatternCanvas;
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fbf8f1';
+      g.fillRect(0, 0, 256, 256);
+
+      for (let i = 0; i < 650; i++) {
+        const x = hash1D(i * 3.1) * 256;
+        const y = hash1D(i * 7.3) * 256;
+        const len = 6 + hash1D(i * 11.7) * 18;
+        const ang = hash1D(i * 5.9) * Math.PI * 2;
+        g.strokeStyle = i % 2 === 0 ? 'rgba(182, 168, 142, 0.13)' : 'rgba(255, 255, 255, 0.35)';
+        g.lineWidth = 0.7;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+        g.stroke();
+      }
+      paperPatternCanvas = c;
+      return c;
+    }
+
+    function renderPaperLayer(canvas, showPaper, showGrid) {
+      const ctx = canvas.getContext('2d');
+      const size = canvas.width;
+      ctx.save();
+      if (showPaper) {
+        ctx.fillStyle = ctx.createPattern(getPaperCanvas(), 'repeat');
+      } else {
+        ctx.fillStyle = '#fffdf8';
+      }
+      ctx.fillRect(0, 0, size, size);
+
+      if (showGrid) {
+        const pad = size * 0.06;
+        const inner = size - pad * 2;
+        ctx.strokeStyle = 'rgba(180, 70, 65, 0.22)';
+        ctx.lineWidth = Math.max(1, size * 0.002);
+        ctx.strokeRect(pad, pad, inner, inner);
+
+        ctx.setLineDash([size * 0.012, size * 0.012]);
+        ctx.strokeStyle = 'rgba(180, 70, 65, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(pad, size / 2); ctx.lineTo(size - pad, size / 2);
+        ctx.moveTo(size / 2, pad); ctx.lineTo(size / 2, size - pad);
+        ctx.moveTo(pad, pad); ctx.lineTo(size - pad, size - pad);
+        ctx.moveTo(size - pad, pad); ctx.lineTo(pad, size - pad);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+    }
+
+    function renderInkLayer(canvas, result, opts = {}) {
+      const ctx = canvas.getContext('2d');
+      const size = canvas.width;
+      const scale = size / 1024;
+      const maxT = opts.maxTime ?? Infinity;
+
+      ctx.clearRect(0, 0, size, size);
+      if (!result) return;
+
+      ctx.save();
+      ctx.scale(scale, scale);
+
+      let cumArc = 0;
+      const nibAngleFixed = Math.PI * 0.24;
+
+      for (const chain of result.chains) {
+        if (chain.length < 2) continue;
+        let tipX = chain[0].x;
+        let tipY = chain[0].y;
+
+        for (let i = 1; i < chain.length; i++) {
+          const a = chain[i - 1];
+          const b = chain[i];
+          if (a.t > maxT) break;
+
+          const segT = b.t > maxT ? clamp((maxT - a.t) / Math.max(1e-5, b.t - a.t), 0, 1) : 1;
+          const segDist = V.dist(a, b) * segT;
+          const subSteps = Math.max(1, Math.ceil(segDist / 1.9));
+
+          for (let s = 1; s <= subSteps; s++) {
+            const f = (s / subSteps) * segT;
+            const hx = a.x + (b.x - a.x) * f;
+            const hy = a.y + (b.y - a.y) * f;
+            const r = a.r + (b.r - a.r) * f;
+            const speed = a.speed + (b.speed - a.speed) * f;
+            const dryFactor = a.dryFactor + (b.dryFactor - a.dryFactor) * f;
+            const aspect = a.aspect + (b.aspect - a.aspect) * f;
+            const nibMix = a.nibMix + (b.nibMix - a.nibMix) * f;
+
+            cumArc += segDist / subSteps;
+
+            const bristleLen = r * 0.34;
+            const dx = tipX - hx;
+            const dy = tipY - hy;
+            const d = Math.hypot(dx, dy);
+            if (d > bristleLen && d > 1e-5) {
+              tipX = hx + (dx / d) * bristleLen;
+              tipY = hy + (dy / d) * bristleLen;
+            }
+            const cx = hx * 0.65 + tipX * 0.35;
+            const cy = hy * 0.65 + tipY * 0.35;
+
+            const travelAngle = Math.atan2(b.y - a.y, b.x - a.x);
+            const rot = nibAngleFixed * nibMix + travelAngle * (1 - nibMix);
+
+            const inkRichness = clamp(1.0 - (cumArc / 11500) * (0.28 * dryFactor), 0.58, 1.0);
+            const dryLevel = clamp(((speed - 680) / 1100) * dryFactor * (1.2 - inkRichness * 0.35), 0, 1);
+
+            if (dryLevel > 0.14 && r > 4.2) {
+              const bristles = 8;
+              const cosR = Math.cos(rot);
+              const sinR = Math.sin(rot);
+              for (let k = 0; k < bristles; k++) {
+                const frac = (k / (bristles - 1)) * 2 - 1;
+                const nVal = valueNoise1D(cumArc * 0.022 + k * 19.7);
+                const edgeBias = Math.abs(frac) * 0.25;
+                if (nVal + edgeBias < dryLevel * 0.86) continue;
+
+                const bx = cx - sinR * frac * r * 0.84;
+                const by = cy + cosR * frac * r * 0.84;
+                const br = Math.max(1.2, (r / bristles) * 1.65 * (1 - 0.25 * Math.abs(frac)));
+                const alpha = clamp(0.88 * inkRichness * (0.7 + 0.3 * nVal), 0.35, 0.94);
+
+                ctx.fillStyle = `rgba(24, 20, 17, ${alpha.toFixed(3)})`;
+                ctx.beginPath();
+                ctx.ellipse(bx, by, br * 1.15, br * aspect, rot, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            } else {
+              const alpha = clamp(0.93 * inkRichness, 0.72, 0.95);
+              ctx.fillStyle = `rgba(24, 20, 17, ${alpha.toFixed(3)})`;
+              ctx.beginPath();
+              ctx.ellipse(cx, cy, r, Math.max(1.2, r * aspect), rot, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+      }
+
+      if (opts.showMathOverlay) {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (const chain of result.chains) {
+          for (let i = 1; i < chain.length; i++) {
+            const a = chain[i - 1];
+            const b = chain[i];
+            if (a.t > maxT) break;
+            const normV = clamp((b.speed - 250) / 1450, 0, 1);
+            const hue = Math.round(220 - normV * 215);
+            ctx.strokeStyle = b.isBridge ? 'rgba(166, 44, 43, 0.92)' : `hsla(${hue}, 88%, 50%, 0.9)`;
+            ctx.lineWidth = b.isBridge ? 4 : 5;
+            ctx.setLineDash(b.isBridge ? [10, 7] : []);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+      }
+
+      ctx.restore();
+    }
+
+    // =========================================================================
+    // 5. MAKEMEAHANZI DATA LOADER
+    // =========================================================================
+    const dataCache = new Map();
+    const localDict = new Map();
+
+    async function fetchCharacterData(char) {
+      if (localDict.has(char)) return localDict.get(char);
+      if (dataCache.has(char)) return dataCache.get(char);
+
+      const enc = encodeURIComponent(char);
+      const urls = [
+        `https://cdn.jsdelivr.net/npm/hanzi-writer-data@2.0.1/${enc}.json`,
+        `https://unpkg.com/hanzi-writer-data@2.0.1/${enc}.json`
+      ];
+
+      let lastErr = null;
+      for (const url of urls) {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = await res.json();
+          if (!json.strokes || !json.medians) throw new Error('Invalid MakeMeAHanzi format');
+          dataCache.set(char, json);
+          return json;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw new Error(`无法加载「${char}」笔画数据 (${lastErr?.message || 'network error'})`);
+    }
+
+    // =========================================================================
+    // 6. ROBUST MANDARIN PHONETIC COMMAND PARSER (Pinyin + Fuzzy Homophones)
+    // =========================================================================
+    function getPinyin(str, toneType = 'none') {
+      if (!window.pinyinPro || typeof window.pinyinPro.pinyin !== 'function') return null;
+      return window.pinyinPro.pinyin(str, { toneType, type: 'array' });
+    }
+
+    function normalizeFuzzyPinyin(py) {
+      if (!py) return '';
+      return py.toLowerCase()
+        .replace(/^zh/, 'z')
+        .replace(/^ch/, 'c')
+        .replace(/^sh/, 's')
+        .replace(/^l/, 'n')
+        .replace(/^f/, 'h')
+        .replace(/ing$/, 'in')
+        .replace(/eng$/, 'en')
+        .replace(/ang$/, 'an');
+    }
+
+    function isWakePair(py0, py1) {
+      if (!py0 || !py1) return false;
+      const a = py0.toLowerCase();
+      const b = py1.toLowerCase();
+      const aOk = a === 'xiao' || a === 'shao';
+      const bOk = b === 'shu' || b === 'su' || b === 'xu';
+      return aOk && bOk;
+    }
+
+    function detectStyleFromHanziAndPinyin(chars, pys) {
+      const joined = chars.join('');
+      if (/(?:楷书|正楷|楷体)/.test(joined)) return { style: 'kaishu', span: null };
+      if (/(?:行书|行楷|行体)/.test(joined)) return { style: 'xingshu', span: null };
+      if (/(?:草书|狂草|草体)/.test(joined)) return { style: 'caoshu', span: null };
+
+      if (pys && pys.length >= 2) {
+        for (let i = 0; i < pys.length - 1; i++) {
+          const p0 = pys[i].toLowerCase();
+          const p1 = pys[i + 1].toLowerCase();
+          if (p1 === 'shu' || p1 === 'su' || p1 === 'ti') {
+            if (p0 === 'kai' || p0 === 'gai') return { style: 'kaishu', idx: i, len: 2 };
+            if (p0 === 'xing' || p0 === 'xin') return { style: 'xingshu', idx: i, len: 2 };
+            if (p0 === 'cao' || p0 === 'chao') return { style: 'caoshu', idx: i, len: 2 };
+          }
+          if ((p0 === 'zheng' || p0 === 'zeng') && p1 === 'kai') return { style: 'kaishu', idx: i, len: 2 };
+          if ((p0 === 'kuang') && (p1 === 'cao' || p1 === 'chao')) return { style: 'caoshu', idx: i, len: 2 };
+        }
+      }
+      return null;
+    }
+
+    function resolveCharInPhrase(phrase, spokenChar) {
+      if (!phrase || !spokenChar) return { char: null, corrected: false };
+      if (phrase.includes(spokenChar)) {
+        return { char: spokenChar, corrected: false };
+      }
+
+      const chars = [...phrase];
+      const targetToneArr = getPinyin(spokenChar, 'num');
+      const targetNoToneArr = getPinyin(spokenChar, 'none');
+      if (!targetToneArr || !targetNoToneArr) return { char: null, corrected: false };
+
+      const targetTone = targetToneArr[0];
+      const targetNoTone = targetNoToneArr[0];
+      const targetFuzzy = normalizeFuzzyPinyin(targetNoTone);
+
+      // 1. Exact tone + syllable match
+      const phraseTones = getPinyin(phrase, 'num') || [];
+      for (let i = 0; i < chars.length; i++) {
+        if (phraseTones[i] === targetTone) {
+          return { char: chars[i], corrected: true, rawChar: spokenChar };
+        }
+      }
+
+      // 2. Toneless syllable match
+      const phraseNoTones = getPinyin(phrase, 'none') || [];
+      for (let i = 0; i < chars.length; i++) {
+        if (phraseNoTones[i] === targetNoTone) {
+          return { char: chars[i], corrected: true, rawChar: spokenChar };
+        }
+      }
+
+      // 3. Fuzzy Mandarin phoneme match (z/zh, c/ch, s/sh, n/ng, l/n)
+      for (let i = 0; i < chars.length; i++) {
+        if (normalizeFuzzyPinyin(phraseNoTones[i]) === targetFuzzy) {
+          return { char: chars[i], corrected: true, rawChar: spokenChar };
+        }
+      }
+
+      return { char: null, corrected: false, rawChar: spokenChar };
+    }
+
+    /**
+     * Parses Mandarin voice commands with full phonetic tolerance:
+     *   - Write:  (小书) [用楷书/行书/草书] 写 [词语] 的 [字]  (also trailing style)
+     *   - Switch: (小书) [换/切换/用/改/成] [楷书/行书/草书]
+     *   - Replay: (小书) [重写/再写一遍]
+     */
+    function parseCommand(rawText, requireWakeWord = true) {
+      if (!rawText) return null;
+      // Extract only CJK characters for phonetic alignment
+      const hanzi = [...rawText.replace(/[^\u4e00-\u9fff]/g, '')];
+      if (hanzi.length < 2) return null;
+
+      const pys = getPinyin(hanzi.join(''), 'none') || hanzi.map(() => '');
+
+      // Locate the LAST wake word occurrence (in case buffer contains earlier speech)
+      let startIdx = 0;
+      let wakeFound = false;
+      for (let i = hanzi.length - 2; i >= 0; i--) {
+        const pair = hanzi[i] + hanzi[i + 1];
+        if (/^[小晓肖萧笑][书树舒叔苏暑输数]$/.test(pair) || isWakePair(pys[i], pys[i + 1])) {
+          startIdx = i + 2;
+          wakeFound = true;
+          break;
+        }
+      }
+
+      if (requireWakeWord && !wakeFound) return null;
+
+      const bodyChars = hanzi.slice(startIdx);
+      const bodyPys = pys.slice(startIdx);
+      if (bodyChars.length < 2) return null;
+
+      const bodyStr = bodyChars.join('');
+
+      // Check for Replay command: 重写 / 再写
+      if (/^(?:重写|再写|再写一遍|重来)/.test(bodyStr)) {
+        return { type: 'replay', rawText, score: 85 };
+      }
+
+      // Detect any calligraphy style mentioned in body
+      let detectedStyle = null;
+      let styleStart = -1;
+      let styleLen = 0;
+
+      for (let i = 0; i < bodyChars.length - 1; i++) {
+        const pair = bodyChars[i] + bodyChars[i + 1];
+        const p0 = (bodyPys[i] || '').toLowerCase();
+        const p1 = (bodyPys[i + 1] || '').toLowerCase();
+        if (/^(?:楷书|正楷|楷体)$/.test(pair) || ((p0 === 'kai' || p0 === 'gai') && (p1 === 'shu' || p1 === 'su' || p1 === 'ti'))) {
+          detectedStyle = 'kaishu'; styleStart = i; styleLen = 2; break;
+        }
+        if (/^(?:行书|行楷|行体)$/.test(pair) || ((p0 === 'xing' || p0 === 'xin') && (p1 === 'shu' || p1 === 'su' || p1 === 'ti'))) {
+          detectedStyle = 'xingshu'; styleStart = i; styleLen = 2; break;
+        }
+        if (/^(?:草书|狂草|草体)$/.test(pair) || ((p0 === 'cao' || p0 === 'chao') && (p1 === 'shu' || p1 === 'su' || p1 === 'ti'))) {
+          detectedStyle = 'caoshu'; styleStart = i; styleLen = 2; break;
+        }
+      }
+
+      // Find write verb "写" (or phonetic homophone xie: 写/些/斜/协/谢/鞋)
+      let xieIdx = -1;
+      for (let i = 0; i < bodyChars.length; i++) {
+        if (i >= styleStart && i < styleStart + styleLen) continue;
+        const c = bodyChars[i];
+        const p = (bodyPys[i] || '').toLowerCase();
+        if (c === '写' || (i <= 5 && (p === 'xie' || c === '些' || c === '谢'))) {
+          xieIdx = i;
+          break;
+        }
+      }
+
+      // Case A: Write Command -> 写 [phrase] 的 [char]
+      if (xieIdx !== -1 && bodyChars.length - xieIdx >= 4) {
+        // Slice after 写; if style appeared AFTER 写 (e.g. "写教授的授用草书"), trim trailing style clause
+        let afterChars = bodyChars.slice(xieIdx + 1);
+        let afterPys = bodyPys.slice(xieIdx + 1);
+
+        if (detectedStyle && styleStart > xieIdx) {
+          let cutAt = styleStart - (xieIdx + 1);
+          if (cutAt > 0 && ['用', '成', '换', '改'].includes(afterChars[cutAt - 1])) cutAt--;
+          afterChars = afterChars.slice(0, cutAt);
+          afterPys = afterPys.slice(0, cutAt);
+        }
+
+        // Find the LAST "的" (or phonetic "de": 的/得/地) with at least 1 char before & 1 char after
+        let deIdx = -1;
+        for (let i = afterChars.length - 2; i >= 1; i--) {
+          const c = afterChars[i];
+          const p = (afterPys[i] || '').toLowerCase();
+          if (c === '的' || c === '得' || c === '地' || p === 'de') {
+            deIdx = i;
+            break;
+          }
+        }
+
+        if (deIdx !== -1 && deIdx + 1 < afterChars.length) {
+          const phrase = afterChars.slice(0, deIdx).join('');
+          const spokenChar = afterChars[deIdx + 1];
+          const resolved = resolveCharInPhrase(phrase, spokenChar);
+
+          let score = 50;
+          if (wakeFound) score += 20;
+          if (bodyChars[xieIdx] === '写') score += 10;
+          if (afterChars[deIdx] === '的') score += 10;
+          if (resolved.char && !resolved.corrected) score += 35;
+          else if (resolved.char && resolved.corrected) score += 22;
+
+          return {
+            type: 'write',
+            phrase,
+            char: resolved.char,
+            rawChar: spokenChar,
+            corrected: resolved.corrected,
+            style: detectedStyle,
+            rawText,
+            score
+          };
+        }
+      }
+
+      // Case B: Standalone Style Switch -> 换草书 / 切换成行书 / 用楷书 / 草书
+      if (detectedStyle) {
+        const hasSwitchCue = bodyChars.length <= 5 ||
+          /[换切改转变成用写字体风格]/.test(bodyStr);
+        if (hasSwitchCue) {
+          return {
+            type: 'style',
+            style: detectedStyle,
+            rawText,
+            score: wakeFound ? 90 : 75
+          };
+        }
+      }
+
+      return null;
+    }
+
+    // Evaluate all N-best hypotheses from ASR and pick the highest-scoring valid command
+    function parseBestCandidate(candidates, requireWakeWord) {
+      let best = null;
+      for (const text of candidates) {
+        const parsed = parseCommand(text, requireWakeWord);
+        if (parsed && (!best || parsed.score > best.score)) {
+          best = parsed;
+        }
+      }
+      return best;
+    }
+
+    // =========================================================================
+    // 7. APPLICATION STATE & PERSISTED SETTINGS
+    // =========================================================================
+    const STORAGE_KEY = 'xiaoshu_calligraphy_settings_v1';
+
+    function loadSavedSettings() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      } catch (_) {
+        return {};
+      }
+    }
+
+    const saved = loadSavedSettings();
+
+    const state = {
+      char: null,
+      phrase: null,
+      glyph: null,
+      style: saved.style || 'kaishu',
+      params: { ...STYLE_PRESETS[saved.style || 'kaishu'] },
+      lastResult: null,
+      animId: null,
+      commandCounter: 0,
+      isListening: false,
+      isProcessing: false,
+      settings: {
+        asrEngine: saved.asrEngine || 'webspeech',
+        geminiKey: saved.geminiKey || '',
+        geminiModel: saved.geminiModel || 'gemini-2.5-flash',
+        whisperUrl: saved.whisperUrl || 'https://api.groq.com/openai/v1/audio/transcriptions',
+        whisperKey: saved.whisperKey || '',
+        whisperModel: saved.whisperModel || 'whisper-large-v3',
+        vadEnabled: saved.vadEnabled !== undefined ? saved.vadEnabled : true,
+        vadThreshold: saved.vadThreshold || 0.020,
+        requireWakeWord: saved.requireWakeWord !== undefined ? saved.requireWakeWord : true,
+        speed: saved.speed || 1.0,
+        scanAnim: saved.scanAnim !== undefined ? saved.scanAnim : true,
+        showGrid: saved.showGrid !== undefined ? saved.showGrid : true,
+        showPaper: saved.showPaper !== undefined ? saved.showPaper : true,
+        showOverlay: saved.showOverlay || false
+      }
+    };
+
+    function persistSettings() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          ...state.settings,
+          style: state.style
+        }));
+      } catch (_) {}
+    }
+
+    // =========================================================================
+    // 8. DOM REFERENCES & UI HELPERS
+    // =========================================================================
+    const els = {
+      stage: document.getElementById('stage'),
+      paperCanvas: document.getElementById('paper-canvas'),
+      inkCanvas: document.getElementById('ink-canvas'),
+      scanLine: document.getElementById('scan-line'),
+      stageBadge: document.getElementById('stage-badge'),
+      stylePill: document.getElementById('style-pill'),
+      micBtn: document.getElementById('mic-btn'),
+      micRing: document.getElementById('mic-ring'),
+      statusLine: document.getElementById('status-line'),
+
+      btnInfo: document.getElementById('btn-info'),
+      btnSettings: document.getElementById('btn-settings'),
+      infoModal: document.getElementById('info-modal'),
+      settingsModal: document.getElementById('settings-modal'),
+
+      infoEngine: document.getElementById('info-engine'),
+      infoTranscript: document.getElementById('info-transcript'),
+      infoParsed: document.getElementById('info-parsed'),
+      manualForm: document.getElementById('manual-form'),
+      manualInput: document.getElementById('manual-input'),
+      btnReplay: document.getElementById('btn-replay'),
+      btnDownload: document.getElementById('btn-download'),
+
+      styleTabs: document.getElementById('style-tabs'),
+      asrEngine: document.getElementById('asr-engine'),
+      fieldsGemini: document.getElementById('fields-gemini'),
+      fieldsWhisper: document.getElementById('fields-whisper'),
+      fieldsVad: document.getElementById('fields-vad'),
+      geminiKey: document.getElementById('gemini-key'),
+      geminiModel: document.getElementById('gemini-model'),
+      whisperUrl: document.getElementById('whisper-url'),
+      whisperKey: document.getElementById('whisper-key'),
+      whisperModel: document.getElementById('whisper-model'),
+      chkVad: document.getElementById('chk-vad'),
+      slVadThresh: document.getElementById('sl-vad-thresh'),
+      valVadThresh: document.getElementById('val-vad-thresh'),
+      chkWakeword: document.getElementById('chk-wakeword'),
+      slSpeed: document.getElementById('sl-speed'),
+      valSpeed: document.getElementById('val-speed'),
+      chkScan: document.getElementById('chk-scan'),
+      chkGrid: document.getElementById('chk-grid'),
+      chkPaper: document.getElementById('chk-paper'),
+      chkOverlay: document.getElementById('chk-overlay'),
+
+      btnResetParams: document.getElementById('btn-reset-params'),
+      graphicsFile: document.getElementById('graphics-file'),
+      offlineStatus: document.getElementById('offline-status'),
+
+      sliders: {
+        inertia: document.getElementById('sl-inertia'),
+        slant: document.getElementById('sl-slant'),
+        ligature: document.getElementById('sl-ligature'),
+        pressure: document.getElementById('sl-pressure'),
+        scale: document.getElementById('sl-scale'),
+        dry: document.getElementById('sl-dry')
+      },
+      vals: {
+        inertia: document.getElementById('val-inertia'),
+        slant: document.getElementById('val-slant'),
+        ligature: document.getElementById('val-ligature'),
+        pressure: document.getElementById('val-pressure'),
+        scale: document.getElementById('val-scale'),
+        dry: document.getElementById('val-dry')
+      }
+    };
+
+    function setStatus(msg, isError = false) {
+      els.statusLine.textContent = msg;
+      els.statusLine.className = isError ? 'status-line error' : 'status-line';
+    }
+
+    function updateStageBadge() {
+      if (!state.char) {
+        els.stageBadge.classList.remove('visible');
+        return;
+      }
+      const stName = STYLE_META[state.style].label;
+      els.stageBadge.textContent = state.phrase
+        ? `${stName} · ${state.phrase}「${state.char}」`
+        : `${stName} ·「${state.char}」`;
+      els.stageBadge.classList.add('visible');
+    }
+
+    function syncSlidersToParams() {
+      for (const k of Object.keys(els.sliders)) {
+        els.sliders[k].value = state.params[k];
+        els.vals[k].textContent = Number(state.params[k]).toFixed(2);
+      }
+    }
+
+    function syncSettingsUI() {
+      const s = state.settings;
+      els.stylePill.textContent = STYLE_META[state.style].label;
+      for (const btn of els.styleTabs.querySelectorAll('button')) {
+        btn.classList.toggle('active', btn.dataset.style === state.style);
+      }
+
+      els.asrEngine.value = s.asrEngine;
+      els.fieldsGemini.classList.toggle('visible', s.asrEngine === 'gemini');
+      els.fieldsWhisper.classList.toggle('visible', s.asrEngine === 'whisper');
+      els.fieldsVad.classList.toggle('visible', s.asrEngine !== 'webspeech');
+
+      els.geminiKey.value = s.geminiKey;
+      els.geminiModel.value = s.geminiModel;
+      els.whisperUrl.value = s.whisperUrl;
+      els.whisperKey.value = s.whisperKey;
+      els.whisperModel.value = s.whisperModel;
+      els.chkVad.checked = s.vadEnabled;
+      els.slVadThresh.value = s.vadThreshold;
+      els.valVadThresh.textContent = Number(s.vadThreshold).toFixed(3);
+      els.chkWakeword.checked = s.requireWakeWord;
+      els.slSpeed.value = s.speed;
+      els.valSpeed.textContent = `${Number(s.speed).toFixed(2)}x`;
+      els.chkScan.checked = s.scanAnim;
+      els.chkGrid.checked = s.showGrid;
+      els.chkPaper.checked = s.showPaper;
+      els.chkOverlay.checked = s.showOverlay;
+
+      const engineLabels = {
+        webspeech: 'Browser Speech (Upgraded N-Best + Pinyin)',
+        gemini: `Gemini Audio (${s.geminiModel})`,
+        whisper: `Whisper API (${s.whisperModel})`
+      };
+      els.infoEngine.textContent = engineLabels[s.asrEngine] || s.asrEngine;
+
+      syncSlidersToParams();
+      renderPaperLayer(els.paperCanvas, s.showPaper, s.showGrid);
+    }
+
+    function stopBrushAnimation() {
+      if (state.animId !== null) {
+        cancelAnimationFrame(state.animId);
+        state.animId = null;
+      }
+    }
+
+    // Sweeping horizontal bar animation (bottom -> top wiping old ink -> bottom)
+    async function runScanAnimation(runId) {
+      if (!state.settings.scanAnim) {
+        els.inkCanvas.getContext('2d').clearRect(0, 0, els.inkCanvas.width, els.inkCanvas.height);
+        return true;
+      }
+
+      els.scanLine.getAnimations().forEach(a => a.cancel());
+      els.inkCanvas.getAnimations().forEach(a => a.cancel());
+
+      els.scanLine.style.opacity = '1';
+
+      const upScan = els.scanLine.animate(
+        [{ top: '100%' }, { top: '0%' }],
+        { duration: 380, easing: 'ease-in-out', fill: 'forwards' }
+      );
+      const wipeOld = els.inkCanvas.animate(
+        [
+          { clipPath: 'inset(0% 0% 0% 0%)' },
+          { clipPath: 'inset(0% 0% 100% 0%)' }
+        ],
+        { duration: 380, easing: 'ease-in-out', fill: 'forwards' }
+      );
+
+      await Promise.all([upScan.finished, wipeOld.finished]);
+      if (runId !== state.commandCounter) return false;
+
+      // Clear ink at top of sweep while paper & grid stay intact
+      els.inkCanvas.getContext('2d').clearRect(0, 0, els.inkCanvas.width, els.inkCanvas.height);
+      els.inkCanvas.getAnimations().forEach(a => a.cancel());
+      els.inkCanvas.style.clipPath = 'none';
+
+      const downScan = els.scanLine.animate(
+        [{ top: '0%' }, { top: '100%' }],
+        { duration: 380, easing: 'ease-in-out', fill: 'forwards' }
+      );
+
+      await downScan.finished;
+      if (runId !== state.commandCounter) return false;
+
+      els.scanLine.style.opacity = '0';
+      return true;
+    }
+
+    function renderCurrentGlyph(animate = true) {
+      if (!state.glyph) return;
+      stopBrushAnimation();
+
+      const result = runTransform(state.style, state.glyph, state.params);
+      state.lastResult = result;
+      updateStageBadge();
+
+      const opts = { showMathOverlay: state.settings.showOverlay };
+
+      if (animate) {
+        const startTime = performance.now();
+        const baseMult = state.style === 'kaishu' ? 1.15 : (state.style === 'xingshu' ? 1.05 : 0.95);
+        const speedMult = baseMult * state.settings.speed;
+        const stepFrame = (now) => {
+          const elapsedSec = ((now - startTime) / 1000) * speedMult;
+          renderInkLayer(els.inkCanvas, result, { ...opts, maxTime: elapsedSec });
+          if (elapsedSec < result.totalTime + 0.05) {
+            state.animId = requestAnimationFrame(stepFrame);
+          } else {
+            state.animId = null;
+            renderInkLayer(els.inkCanvas, result, opts);
+          }
+        };
+        state.animId = requestAnimationFrame(stepFrame);
+      } else {
+        renderInkLayer(els.inkCanvas, result, opts);
+      }
+    }
+
+    function setStyle(style, reanimate = true) {
+      if (!STYLE_PRESETS[style]) return;
+      state.style = style;
+      state.params = { ...STYLE_PRESETS[style] };
+      persistSettings();
+      syncSettingsUI();
+      if (state.glyph) {
+        if (reanimate) {
+          const runId = ++state.commandCounter;
+          stopBrushAnimation();
+          runScanAnimation(runId).then(ok => {
+            if (ok) renderCurrentGlyph(true);
+          });
+        } else {
+          renderCurrentGlyph(false);
+        }
+      }
+    }
+
+    async function writeCharacter(char, phrase = null, styleOverride = null, withScan = true) {
+      const runId = ++state.commandCounter;
+      stopBrushAnimation();
+
+      if (styleOverride && STYLE_PRESETS[styleOverride]) {
+        state.style = styleOverride;
+        state.params = { ...STYLE_PRESETS[styleOverride] };
+        persistSettings();
+        syncSettingsUI();
+      }
+
+      const styleLabel = STYLE_META[state.style].label;
+      setStatus(phrase ? `正在以${styleLabel}书写「${char}」（${phrase}）...` : `正在以${styleLabel}书写「${char}」...`);
+
+      try {
+        // Fetch stroke data concurrently with scan wipe for zero dead time
+        const dataPromise = fetchCharacterData(char);
+        const scanPromise = withScan ? runScanAnimation(runId) : Promise.resolve(true);
+        const [rawData, scanOk] = await Promise.all([dataPromise, scanPromise]);
+
+        if (!scanOk || runId !== state.commandCounter) return;
+
+        state.char = char;
+        state.phrase = phrase;
+        state.glyph = analyzeGlyph(rawData);
+        renderCurrentGlyph(true);
+
+        setStatus(phrase
+          ? `${styleLabel} · ${phrase}「${char}」`
+          : `${styleLabel} ·「${char}」`);
+      } catch (err) {
+        if (runId !== state.commandCounter) return;
+        setStatus(err.message, true);
+      }
+    }
+
+    function executeParsedCommand(parsed) {
+      if (!parsed) return false;
+
+      if (parsed.type === 'replay') {
+        els.infoParsed.textContent = 'Replay current character';
+        if (state.glyph) {
+          setStatus(`重写「${state.char}」(${STYLE_META[state.style].label})`);
+          renderCurrentGlyph(true);
+        } else {
+          setStatus('画布为空，请先说一个要写的字');
+        }
+        return true;
+      }
+
+      if (parsed.type === 'style') {
+        const label = STYLE_META[parsed.style].label;
+        els.infoParsed.textContent = `Switch style -> ${label}`;
+        setStyle(parsed.style, true);
+        setStatus(`已切换为${label}`);
+        return true;
+      }
+
+      if (parsed.type === 'write') {
+        if (!parsed.char) {
+          els.infoParsed.textContent = `Phrase "${parsed.phrase}" does not contain "${parsed.rawChar}"`;
+          setStatus(`听到「${parsed.phrase}」的「${parsed.rawChar}」，但未在词语中匹配到该字`, true);
+          return false;
+        }
+        const styleNote = parsed.style ? ` [${STYLE_META[parsed.style].label}]` : '';
+        const corrNote = parsed.corrected ? ` (auto-corrected from ${parsed.rawChar})` : '';
+        els.infoParsed.textContent = `Write 「${parsed.char}」 from "${parsed.phrase}"${styleNote}${corrNote}`;
+        writeCharacter(parsed.char, parsed.phrase, parsed.style, true);
+        return true;
+      }
+
+      return false;
+    }
+
+    // =========================================================================
+    // 9. DUAL-ENGINE VOICE INPUT
+    //    (A) Upgraded Web Speech API (N-Best + Rolling Buffer + Pinyin)
+    //    (B) High-Accuracy AI Audio (Gemini Audio / Whisper-Compatible + VAD)
+    // =========================================================================
+    let recognition = null;
+    let rollingBuffer = []; // { text, time } chunks to repair split utterances
+    let lastFiredSignature = '';
+    let lastFiredAt = 0;
+
+    // MediaRecorder + VAD state
+    let mediaStream = null;
+    let audioCtx = null;
+    let analyser = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let vadRafId = null;
+    let speechStarted = false;
+    let silenceStartMs = 0;
+    let recordStartMs = 0;
+
+    function updateMicVisuals() {
+      els.micBtn.classList.toggle('listening', state.isListening && !state.isProcessing);
+      els.micBtn.classList.toggle('processing', state.isProcessing);
+      if (!state.isListening) {
+        els.micRing.style.opacity = '0';
+        els.micRing.style.transform = 'scale(1)';
+      }
+    }
+
+    // --- Engine A: Upgraded Web Speech API ---
+    function startWebSpeech() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        setStatus('当前浏览器不支持 Web Speech API（Firefox 需在设置中切换为 Gemini 或 Whisper 语音引擎）', true);
+        state.isListening = false;
+        updateMicVisuals();
+        return;
+      }
+
+      if (!recognition) {
+        recognition = new SpeechRecognition();
+        recognition.lang = 'zh-CN';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 5;
+
+        recognition.onstart = () => {
+          setStatus(state.settings.requireWakeWord
+            ? '正在聆听… 请说「小书，写[词语]的[字]」'
+            : '正在聆听… 请直接说「写[词语]的[字]」');
+        };
+
+        recognition.onresult = (event) => {
+          const now = Date.now();
+          // Prune stale rolling buffer entries older than 4.5s
+          rollingBuffer = rollingBuffer.filter(item => now - item.time < 4500);
+
+          let interimDisplay = '';
+
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            const alts = [];
+            for (let a = 0; a < res.length; a++) {
+              const t = res[a]?.transcript?.trim();
+              if (t) alts.push(t);
+            }
+            if (!alts.length) continue;
+
+            if (res.isFinal) {
+              const primary = alts[0];
+              els.infoTranscript.textContent = alts.join(' | ');
+
+              // Build candidates: direct N-best alternatives + stitched rolling buffer combinations
+              const prefix = rollingBuffer.map(b => b.text).join('');
+              const candidates = [];
+              for (const alt of alts) {
+                candidates.push(alt);
+                if (prefix) candidates.push(prefix + alt);
+              }
+
+              const parsed = parseBestCandidate(candidates, state.settings.requireWakeWord);
+              if (parsed) {
+                const sig = `${parsed.type}:${parsed.char || ''}:${parsed.style || ''}`;
+                if (sig !== lastFiredSignature || now - lastFiredAt > 1800) {
+                  lastFiredSignature = sig;
+                  lastFiredAt = now;
+                  rollingBuffer = []; // clear buffer after successful command
+                  executeParsedCommand(parsed);
+                }
+              } else {
+                // Keep partial utterance (e.g. user paused right after saying "小书")
+                rollingBuffer.push({ text: primary, time: now });
+                if (rollingBuffer.length > 3) rollingBuffer.shift();
+                setStatus(`听到：${primary}`);
+              }
+            } else {
+              interimDisplay += alts[0];
+            }
+          }
+
+          if (interimDisplay) {
+            setStatus(`聆听中：${interimDisplay} ...`);
+          }
+        };
+
+        recognition.onerror = (event) => {
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            stopVoice();
+            setStatus('麦克风权限被拒绝，请在浏览器地址栏允许麦克风访问', true);
+          } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+            setStatus(`语音识别错误: ${event.error}`, true);
+          }
+        };
+
+        recognition.onend = () => {
+          if (state.isListening && state.settings.asrEngine === 'webspeech') {
+            setTimeout(() => {
+              if (state.isListening && state.settings.asrEngine === 'webspeech') {
+                try { recognition.start(); } catch (_) {}
+              }
+            }, 200);
+          }
+        };
+      }
+
+      rollingBuffer = [];
+      try {
+        recognition.start();
+      } catch (err) {
+        setStatus(`无法启动语音识别: ${err.message}`, true);
+      }
+    }
+
+    // --- Engine B: High-Accuracy AI Audio (MediaRecorder + VAD -> Gemini / Whisper) ---
+    function pickRecorderMimeType() {
+      const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+      for (const t of types) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
+      }
+      return '';
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = reader.result || '';
+          resolve(String(dataUrl).split(',')[1] || '');
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function transcribeWithGemini(audioBlob) {
+      const apiKey = state.settings.geminiKey.trim();
+      if (!apiKey) throw new Error('请先在设置中填写 Gemini API Key');
+
+      const model = state.settings.geminiModel.trim() || 'gemini-2.5-flash';
+      const base64Audio = await blobToBase64(audioBlob);
+      const mimeType = (audioBlob.type || 'audio/webm').split(';')[0];
+
+      const wakeRule = state.settings.requireWakeWord
+        ? 'The speaker usually starts with the wake word "小书" (often misheard as 小数/小叔/晓书).'
+        : 'The wake word "小书" is optional.';
+
+      const prompt = [
+        'You are a precision Mandarin Chinese voice command interpreter for a calligraphy app.',
+        wakeRule,
+        'Listen carefully to the Mandarin audio and understand the speaker\'s TRUE intended Chinese phrase and target character.',
+        'Possible commands:',
+        '1. Write a character: "小书，(用楷书/行书/草书)写[词语]的[字]" -> Extract the exact intended simplified Chinese phrase, the exact single character inside that phrase, and optional style ("kaishu", "xingshu", "caoshu", or null).',
+        '2. Switch calligraphy style: "小书，换[楷书/行书/草书]" -> action="style", style="kaishu"|"xingshu"|"caoshu".',
+        '3. Replay: "小书，重写" -> action="replay".',
+        '4. If silence, noise, or unrelated speech -> action="none".',
+        'Return ONLY valid JSON with keys: {"transcript":"exact Chinese heard","action":"write"|"style"|"replay"|"none","phrase":string|null,"char":string|null,"style":"kaishu"|"xingshu"|"caoshu"|null}.'
+      ].join('\n');
+
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: mimeType, data: base64Audio } }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Gemini API HTTP ${res.status}: ${errText.slice(0, 120)}`);
+      }
+
+      const data = await res.json();
+      const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const cleaned = rawJson.replace(/^```json\s*|\s*```$/g, '').trim();
+      const obj = JSON.parse(cleaned);
+
+      els.infoTranscript.textContent = obj.transcript || '(audio)';
+
+      if (obj.action === 'write' && obj.char) {
+        // Also verify char via our phrase resolver if Gemini returned both
+        let finalChar = [...obj.char][0];
+        let corrected = false;
+        if (obj.phrase && !obj.phrase.includes(finalChar)) {
+          const check = resolveCharInPhrase(obj.phrase, finalChar);
+          if (check.char) {
+            finalChar = check.char;
+            corrected = true;
+          }
+        }
+        return {
+          type: 'write',
+          phrase: obj.phrase || finalChar,
+          char: finalChar,
+          rawChar: obj.char,
+          corrected,
+          style: ['kaishu', 'xingshu', 'caoshu'].includes(obj.style) ? obj.style : null,
+          rawText: obj.transcript || ''
+        };
+      }
+      if (obj.action === 'style' && ['kaishu', 'xingshu', 'caoshu'].includes(obj.style)) {
+        return { type: 'style', style: obj.style, rawText: obj.transcript || '' };
+      }
+      if (obj.action === 'replay') {
+        return { type: 'replay', rawText: obj.transcript || '' };
+      }
+      // Fallback: try our local phonetic parser on Gemini's transcript
+      if (obj.transcript) {
+        return parseCommand(obj.transcript, state.settings.requireWakeWord);
+      }
+      return null;
+    }
+
+    async function transcribeWithWhisper(audioBlob) {
+      const endpoint = state.settings.whisperUrl.trim();
+      if (!endpoint) throw new Error('请先在设置中填写 Whisper Endpoint URL');
+
+      const form = new FormData();
+      const ext = (audioBlob.type || '').includes('mp4') ? 'm4a'
+        : (audioBlob.type || '').includes('ogg') ? 'ogg' : 'webm';
+      form.append('file', audioBlob, `command.${ext}`);
+      form.append('model', state.settings.whisperModel.trim() || 'whisper-large-v3');
+      form.append('language', 'zh');
+      form.append('temperature', '0');
+      form.append('prompt', '小书，用楷书、行书、草书写教授的授。小书，换草书。');
+
+      const headers = {};
+      const key = state.settings.whisperKey.trim();
+      if (key) headers['Authorization'] = `Bearer ${key}`;
+
+      const res = await fetch(endpoint, { method: 'POST', headers, body: form });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Whisper API HTTP ${res.status}: ${errText.slice(0, 120)}`);
+      }
+      const data = await res.json();
+      const text = (data.text || '').trim();
+      els.infoTranscript.textContent = text || '—';
+      if (!text) return null;
+
+      return parseCommand(text, state.settings.requireWakeWord);
+    }
+
+    async function handleRecordedClip(audioBlob) {
+      if (!audioBlob || audioBlob.size < 1800) {
+        if (state.isListening && state.settings.vadEnabled) beginMediaRecorderCycle();
+        return;
+      }
+
+      state.isProcessing = true;
+      updateMicVisuals();
+      setStatus('正在精准识别语义...');
+
+      try {
+        const parsed = state.settings.asrEngine === 'gemini'
+          ? await transcribeWithGemini(audioBlob)
+          : await transcribeWithWhisper(audioBlob);
+
+        if (parsed) {
+          executeParsedCommand(parsed);
+        } else {
+          const heard = els.infoTranscript.textContent;
+          setStatus(heard && heard !== '—' ? `未识别为指令：${heard}` : '未检测到有效指令');
+        }
+      } catch (err) {
+        setStatus(err.message, true);
+      } finally {
+        state.isProcessing = false;
+        updateMicVisuals();
+        // If continuous VAD mode is on and mic is still toggled on, immediately arm next utterance
+        if (state.isListening && state.settings.vadEnabled && state.settings.asrEngine !== 'webspeech') {
+          beginMediaRecorderCycle();
+        } else if (!state.settings.vadEnabled) {
+          stopVoice(false);
+        }
+      }
+    }
+
+    function beginMediaRecorderCycle() {
+      if (!mediaStream || !state.isListening) return;
+
+      audioChunks = [];
+      speechStarted = false;
+      silenceStartMs = 0;
+      recordStartMs = performance.now();
+
+      const mimeType = pickRecorderMimeType();
+      mediaRecorder = mimeType ? new MediaRecorder(mediaStream, { mimeType }) : new MediaRecorder(mediaStream);
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = () => {
+        const hadSpeech = speechStarted || !state.settings.vadEnabled;
+        const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+        audioChunks = [];
+        if (hadSpeech && blob.size > 1200) {
+          handleRecordedClip(blob);
+        } else if (state.isListening && state.settings.vadEnabled) {
+          beginMediaRecorderCycle();
+        }
+      };
+
+      mediaRecorder.start(150);
+      setStatus(state.settings.vadEnabled
+        ? '正在聆听… 说完停顿自动识别'
+        : '录音中… 说完后再次点击麦克风发送');
+
+      // Monitor real-time mic volume for reactive ring + automatic VAD stop
+      const buf = new Float32Array(analyser.fftSize);
+      const tickVad = () => {
+        if (!state.isListening || !mediaRecorder || mediaRecorder.state !== 'recording') return;
+        analyser.getFloatTimeDomainData(buf);
+        let sumSq = 0;
+        for (let i = 0; i < buf.length; i++) sumSq += buf[i] * buf[i];
+        const rms = Math.sqrt(sumSq / buf.length);
+
+        // Animate audio halo around mic button
+        const scale = 1 + clamp(rms * 5.5, 0, 0.45);
+        els.micRing.style.opacity = rms > 0.008 ? '0.65' : '0';
+        els.micRing.style.transform = `scale(${scale.toFixed(3)})`;
+
+        if (state.settings.vadEnabled) {
+          const now = performance.now();
+          const thresh = state.settings.vadThreshold;
+          if (rms >= thresh) {
+            if (!speechStarted) {
+              speechStarted = true;
+              setStatus('检测到语音，正在录音...');
+            }
+            silenceStartMs = 0;
+          } else if (speechStarted) {
+            if (!silenceStartMs) silenceStartMs = now;
+            if (now - silenceStartMs > 1050) {
+              try { mediaRecorder.stop(); } catch (_) {}
+              return;
+            }
+          }
+          // Safety cap: max 10 seconds per utterance
+          if (speechStarted && now - recordStartMs > 10000) {
+            try { mediaRecorder.stop(); } catch (_) {}
+            return;
+          }
+          // Refresh rolling buffer if idle > 12s so audio blobs stay small
+          if (!speechStarted && now - recordStartMs > 12000) {
+            try { mediaRecorder.stop(); } catch (_) {}
+            return;
+          }
+        }
+
+        vadRafId = requestAnimationFrame(tickVad);
+      };
+      vadRafId = requestAnimationFrame(tickVad);
+    }
+
+    async function startAiAudioCapture() {
+      if (state.settings.asrEngine === 'gemini' && !state.settings.geminiKey.trim()) {
+        state.isListening = false;
+        updateMicVisuals();
+        setStatus('请先点击右上角设置图标填写 Gemini API Key', true);
+        openModal(els.settingsModal);
+        return;
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }
+        });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = audioCtx.createMediaStreamSource(mediaStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        src.connect(analyser);
+
+        beginMediaRecorderCycle();
+      } catch (err) {
+        state.isListening = false;
+        updateMicVisuals();
+        setStatus(`无法访问麦克风: ${err.message}`, true);
+      }
+    }
+
+    function startVoice() {
+      state.isListening = true;
+      updateMicVisuals();
+      if (state.settings.asrEngine === 'webspeech') {
+        startWebSpeech();
+      } else {
+        startAiAudioCapture();
+      }
+    }
+
+    function stopVoice(updateStatusMsg = true) {
+      const wasPushToTalk = state.isListening &&
+        state.settings.asrEngine !== 'webspeech' &&
+        !state.settings.vadEnabled &&
+        mediaRecorder && mediaRecorder.state === 'recording';
+
+      state.isListening = false;
+      if (vadRafId !== null) {
+        cancelAnimationFrame(vadRafId);
+        vadRafId = null;
+      }
+
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+      }
+
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        try { mediaRecorder.stop(); } catch (_) {}
+      }
+
+      // Release mic hardware cleanly (unless waiting for push-to-talk clip to finish)
+      const releaseHardware = () => {
+        if (mediaStream) {
+          mediaStream.getTracks().forEach(t => t.stop());
+          mediaStream = null;
+        }
+        if (audioCtx) {
+          audioCtx.close().catch(() => {});
+          audioCtx = null;
+          analyser = null;
+        }
+      };
+
+      if (wasPushToTalk) {
+        setTimeout(releaseHardware, 200);
+      } else {
+        releaseHardware();
+        if (updateStatusMsg) setStatus('已停止聆听');
+      }
+
+      updateMicVisuals();
+    }
+
+    // =========================================================================
+    // 10. EVENT BINDINGS (Minimal Main UI + Info/Settings Submenus)
+    // =========================================================================
+    function openModal(modalEl) {
+      modalEl.classList.add('open');
+    }
+    function closeModal(modalEl) {
+      modalEl.classList.remove('open');
+    }
+
+    els.btnInfo.addEventListener('click', () => openModal(els.infoModal));
+    els.btnSettings.addEventListener('click', () => openModal(els.settingsModal));
+
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(btn.dataset.close);
+        if (target) closeModal(target);
+      });
+    });
+
+    [els.infoModal, els.settingsModal].forEach(backdrop => {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) closeModal(backdrop);
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeModal(els.infoModal);
+        closeModal(els.settingsModal);
+      }
+    });
+
+    // Click style pill to cycle Kaishu -> Xingshu -> Caoshu
+    const styleOrder = ['kaishu', 'xingshu', 'caoshu'];
+    els.stylePill.addEventListener('click', () => {
+      const next = styleOrder[(styleOrder.indexOf(state.style) + 1) % styleOrder.length];
+      setStyle(next, true);
+      setStatus(`已切换为${STYLE_META[next].label}`);
+    });
+
+    // Click writing square to replay animation
+    els.stage.addEventListener('click', () => {
+      if (state.glyph) renderCurrentGlyph(true);
+    });
+
+    // Toggle-able Mic Button
+    els.micBtn.addEventListener('click', () => {
+      if (state.isProcessing) return;
+      if (state.isListening) {
+        stopVoice(true);
+      } else {
+        startVoice();
+      }
+    });
+
+    // Info modal manual test + replay + PNG export
+    els.manualForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = els.manualInput.value.trim();
+      if (!text) return;
+      els.infoTranscript.textContent = text;
+      const parsed = parseCommand(text, false);
+      if (parsed) {
+        closeModal(els.infoModal);
+        executeParsedCommand(parsed);
+      } else {
+        // If user typed a single Chinese character directly, write it!
+        const single = text.match(/[\u4e00-\u9fff]/);
+        if (single && text.length <= 2) {
+          closeModal(els.infoModal);
+          writeCharacter(single[0], null, null, true);
+        } else {
+          setStatus(`无法解析指令：${text}`, true);
+        }
+      }
+    });
+
+    els.btnReplay.addEventListener('click', () => {
+      closeModal(els.infoModal);
+      if (state.glyph) renderCurrentGlyph(true);
+    });
+
+    els.btnDownload.addEventListener('click', () => {
+      if (!state.char) return;
+      // Composite paper + ink into a single PNG
+      const out = document.createElement('canvas');
+      out.width = 960;
+      out.height = 960;
+      const ctx = out.getContext('2d');
+      ctx.drawImage(els.paperCanvas, 0, 0);
+      ctx.drawImage(els.inkCanvas, 0, 0);
+      const a = document.createElement('a');
+      a.download = `${state.char}_${state.style}.png`;
+      a.href = out.toDataURL('image/png');
+      a.click();
+    });
+
+    // Settings bindings
+    els.styleTabs.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => setStyle(btn.dataset.style, true));
+    });
+
+    els.asrEngine.addEventListener('change', () => {
+      if (state.isListening) stopVoice(false);
+      state.settings.asrEngine = els.asrEngine.value;
+      persistSettings();
+      syncSettingsUI();
+    });
+
+    const bindInput = (el, key, isNum = false, onUpdate = null) => {
+      el.addEventListener('input', () => {
+        state.settings[key] = isNum ? parseFloat(el.value) : el.value;
+        persistSettings();
+        if (onUpdate) onUpdate();
+      });
+    };
+
+    bindInput(els.geminiKey, 'geminiKey');
+    bindInput(els.geminiModel, 'geminiModel', false, syncSettingsUI);
+    bindInput(els.whisperUrl, 'whisperUrl');
+    bindInput(els.whisperKey, 'whisperKey');
+    bindInput(els.whisperModel, 'whisperModel', false, syncSettingsUI);
+    bindInput(els.slVadThresh, 'vadThreshold', true, () => {
+      els.valVadThresh.textContent = Number(state.settings.vadThreshold).toFixed(3);
+    });
+    bindInput(els.slSpeed, 'speed', true, () => {
+      els.valSpeed.textContent = `${Number(state.settings.speed).toFixed(2)}x`;
+    });
+
+    const bindCheck = (el, key, onUpdate = null) => {
+      el.addEventListener('change', () => {
+        state.settings[key] = el.checked;
+        persistSettings();
+        if (onUpdate) onUpdate();
+      });
+    };
+
+    bindCheck(els.chkVad, 'vadEnabled');
+    bindCheck(els.chkWakeword, 'requireWakeWord');
+    bindCheck(els.chkScan, 'scanAnim');
+    bindCheck(els.chkGrid, 'showGrid', () => renderPaperLayer(els.paperCanvas, state.settings.showPaper, state.settings.showGrid));
+    bindCheck(els.chkPaper, 'showPaper', () => renderPaperLayer(els.paperCanvas, state.settings.showPaper, state.settings.showGrid));
+    bindCheck(els.chkOverlay, 'showOverlay', () => renderCurrentGlyph(false));
+
+    // Biomechanical tuning sliders
+    for (const [k, sl] of Object.entries(els.sliders)) {
+      sl.addEventListener('input', () => {
+        state.params[k] = parseFloat(sl.value);
+        els.vals[k].textContent = state.params[k].toFixed(2);
+        renderCurrentGlyph(false);
+      });
+    }
+
+    els.btnResetParams.addEventListener('click', () => {
+      state.params = { ...STYLE_PRESETS[state.style] };
+      syncSlidersToParams();
+      renderCurrentGlyph(false);
+    });
+
+    // Offline MakeMeAHanzi graphics.txt loader
+    els.graphicsFile.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      els.offlineStatus.textContent = `Indexing ${file.name}...`;
+      const text = await file.text();
+      let count = 0;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line);
+          if (obj.character && obj.strokes && obj.medians) {
+            localDict.set(obj.character, obj);
+            count++;
+          }
+        } catch (_) {}
+      }
+      els.offlineStatus.textContent = `Indexed ${count.toLocaleString()} characters from ${file.name}. Ready offline!`;
+    });
+
+    // Boot
+    syncSettingsUI();
+    writeCharacter('永', null, state.style, false);
+  })();
+  </script>
+</body>
+</html>
